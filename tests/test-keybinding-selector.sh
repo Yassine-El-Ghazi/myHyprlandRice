@@ -70,7 +70,7 @@ jq -e '
 [[ ! -e $REPO_ROOT/defaults/.config/hypr/conf/keybinding.conf ]] || \
     fail 'the legacy mutable selector default remains'
 if find "$REPO_ROOT/dotfiles/.config/hypr/conf/keybindings" \
-    -maxdepth 1 -type f -name '*.conf' -print -quit | grep -q .; then
+    -maxdepth 1 -type f -name '*.conf' -print -quit | grep . >/dev/null; then
     fail 'legacy Hyprlang keybinding files remain'
 fi
 if rg -q 'keybindings/.*\.conf|conf/keybinding\.conf' \

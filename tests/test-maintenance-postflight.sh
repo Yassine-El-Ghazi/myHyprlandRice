@@ -375,7 +375,7 @@ jq -e '
     any(.checks[]; .name == "hyprland-config" and .exit_status == 75)
 ' "$TX_DIR/postflight.json" >/dev/null || fail 'oversized command output was accepted'
 if find "$TX_DIR" -maxdepth 1 -name '.postflight-output.*' -print -quit | \
-    grep -q .; then
+    grep . >/dev/null; then
     fail 'bounded command output remained in transaction state'
 fi
 
@@ -472,7 +472,7 @@ jq -e '
     fail 'internal recorder failure left trusted success evidence'
 if find "$TX_DIR" -maxdepth 1 \
     \( -name '.postflight-checks.*' -o -name '.postflight-recommendations.*' \) \
-    -print -quit | grep -q .; then
+    -print -quit | grep . >/dev/null; then
     fail 'internal recorder failure left temporary status files'
 fi
 
