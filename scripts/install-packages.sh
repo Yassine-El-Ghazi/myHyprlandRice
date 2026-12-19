@@ -128,10 +128,28 @@ for spec in "${specs[@]}"; do
     fi
 done
 
-if ((${#aur_packages[@]})) && [[ $ALLOW_AUR -ne 1 ]]; then
-    warn 'The following packages require untrusted AUR build recipes:'
-    printf '  %s\n' "${aur_packages[@]}" >&2
-    die 'Re-run with --allow-aur only after reviewing those PKGBUILDs.'
+aur_helper=''
+if ((${#aur_packages[@]})); then
+    if [[ $DRY_RUN -eq 1 || $ALLOW_AUR -ne 1 ]]; then
+        warn 'The following packages require untrusted AUR build recipes:'
+        printf '  %s\n' "${aur_packages[@]}" >&2
+    fi
+    if [[ $ALLOW_AUR -ne 1 ]]; then
+        [[ $DRY_RUN -eq 1 ]] || die 'Re-run with --allow-aur only after reviewing those PKGBUILDs.'
+        warn 'Apply with --allow-aur only after reviewing those PKGBUILDs.'
+    fi
+
+    for candidate in paru yay; do
+        if helper_path=$(type -P "$candidate") && [[ -f $helper_path && -x $helper_path ]]; then
+            aur_helper=$candidate
+            break
+        fi
+    done
+    if [[ -z $aur_helper ]]; then
+        guidance='No AUR helper found. Install and review paru or yay before applying the AUR packages.'
+        [[ $DRY_RUN -eq 1 ]] || die "$guidance"
+        warn "$guidance"
+    fi
 fi
 
 if ((${#repo_packages[@]} || ${#aur_packages[@]})); then
@@ -147,26 +165,18 @@ else
     success 'All repository packages are already installed.'
 fi
 
-if ((${#aur_packages[@]})); then
-    aur_helper=''
-    for candidate in paru yay; do
-        if command -v "$candidate" >/dev/null 2>&1; then
-            aur_helper=$candidate
-            break
-        fi
-    done
-
-    if [[ -z $aur_helper ]]; then
-        die 'Install and review an AUR helper manually before using --allow-aur.'
-    fi
-
+if [[ -n $aur_helper ]]; then
     info "Installing ${#aur_packages[@]} AUR package(s) with $aur_helper"
     # AUR packages must be built as the regular user. The helper's sudo loop
     # keeps the single credential acquired above valid for package installs.
     aur_args=("$aur_helper" --sudoloop --useask -S --needed)
     run "${aur_args[@]}" -- "${aur_packages[@]}"
-else
+elif ((${#aur_packages[@]} == 0)); then
     success 'No AUR packages are missing.'
 fi
 
-success "Package profile '$PROFILE' is satisfied."
+if [[ $DRY_RUN -eq 1 ]]; then
+    success "Package preview for '$PROFILE' complete."
+else
+    success "Package profile '$PROFILE' is satisfied."
+fi

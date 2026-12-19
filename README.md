@@ -44,19 +44,25 @@ Run the bootstrap as your regular user, never as root.
 git clone https://github.com/Yassine-El-Ghazi/myHyprlandRice.git
 cd myHyprlandRice
 
-# Review every planned package, service, migration, backup, and link action.
+# Review the package plan and the remaining setup steps.
 ./bootstrap.sh --profile desktop --dry-run
-
-# Apply the reviewed setup.
-./bootstrap.sh --profile desktop
 ```
 
-Log out and back in after the first installation, then select Hyprland from
-your display manager. For an unattended machine you control:
+If the preview lists missing AUR packages, review their PKGBUILDs and
+related build files first. Make sure you have a trusted copy of `paru` or
+`yay` installed, then explicitly authorize the reviewed builds:
 
 ```bash
-./bootstrap.sh --profile desktop --yes
+./bootstrap.sh --profile desktop --allow-aur
 ```
+
+If no AUR packages are missing, run `./bootstrap.sh --profile desktop`
+without a helper or AUR opt-in. `--yes` accepts repository package and setup
+prompts. It does not authorize AUR builds or guarantee an unattended run.
+Authentication and helper prompts may still require interaction.
+
+Log out and back in after the first installation, then select Hyprland from
+your display manager.
 
 The bootstrap is idempotent. Running it again preserves existing runtime
 preferences and only installs or links what is missing.
@@ -77,20 +83,19 @@ GUI. Install OpenCode separately if you want that launcher on another machine.
 
 ### What bootstrap automates
 
-1. Resolves the selected package profile from `packages/arch/`.
-2. Installs repository packages, then uses `paru` or `yay` for AUR packages.
-   AUR installation requires an already installed helper and explicit opt-in;
-   bootstrap stops with installation guidance if neither helper exists.
-   Privileged work shares one terminal authentication; AUR builds never run
-   as root.
-3. Enables NetworkManager and Bluetooth, then installs tracked Elephant and
-   Walker services under a dedicated MyHypr graphical-session target.
-4. Creates standard XDG user directories.
-5. Archives recognized legacy state and stale local tool shadows.
-6. Repairs the obsolete Flatpak metadata source only when no installed ref
+1. Resolves the selected package profile from `packages/arch/`. If any AUR
+   packages are missing, checks for `--allow-aur` and an installed helper
+   before requesting sudo credentials or installing packages.
+2. Installs missing repository packages first, then runs `paru` (preferred)
+   or `yay` as the regular user for AUR builds.
+3. Archives recognized legacy state and stale local tool shadows.
+4. Repairs the obsolete Flatpak metadata source only when no installed ref
    still depends on it.
-7. Uses GNU Stow with `--no-folding`, backing up conflicts before linking.
-8. Seeds normal mutable files from `defaults/` without overwriting changes.
+5. Uses GNU Stow with `--no-folding`, backing up conflicts before linking.
+6. Seeds normal mutable files from `defaults/` without overwriting changes.
+7. Enables NetworkManager and Bluetooth, then configures Elephant and Walker
+   services under a dedicated MyHypr graphical-session target.
+8. Creates standard XDG user directories.
 9. Enables the repository-local pre-commit audit and runs the doctor.
 
 Conflict backups and migration archives use unique owner-only directories.
@@ -103,6 +108,7 @@ Useful switches:
 --profile core|desktop|full
 --dry-run
 --yes
+--allow-aur
 --fork-key FILE
 --fork-principal EMAIL
 --no-packages
