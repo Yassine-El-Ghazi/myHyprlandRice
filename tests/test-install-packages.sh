@@ -5,7 +5,6 @@ set -Eeuo pipefail
 REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 TEST_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/myhypr-packages-test.XXXXXXXX")
 FAKE_BIN="$TEST_ROOT/bin"
-export PACKAGE_TEST_BIN="$FAKE_BIN"
 export PACKAGE_TEST_LOG="$TEST_ROOT/commands.log"
 
 cleanup() {
@@ -130,10 +129,10 @@ printf '%s\n' \
     '#!/usr/bin/env bash' \
     'case ${1:-} in' \
     '  -T)' \
-    '    case ${3:-} in oh-my-zsh-git|oh-my-posh-bin) exit 127 ;; *) exit 0 ;; esac' \
+    '    case ${3:-} in git|oh-my-zsh-git|oh-my-posh-bin|walker|walker-bin) exit 127 ;; *) exit 0 ;; esac' \
     '    ;;' \
     '  -Si)' \
-    '    case ${3:-} in oh-my-zsh-git|oh-my-posh-bin) exit 1 ;; *) exit 0 ;; esac' \
+    '    case ${3:-} in oh-my-zsh-git|oh-my-posh-bin|walker-bin) exit 1 ;; *) exit 0 ;; esac' \
     '    ;;' \
     '  -S) printf "pacman %s\n" "$*" >> "$PACKAGE_TEST_LOG" ;;' \
     '  *) exit 2 ;;' \
@@ -145,12 +144,13 @@ printf '%s\n' \
     'exec "$@"' > "$FAKE_BIN/sudo"
 printf '%s\n' \
     '#!/usr/bin/env bash' \
-    'printf "paru %s\n" "$*" >> "$PACKAGE_TEST_LOG"' > "$FAKE_BIN/paru"
-chmod +x -- "$FAKE_BIN/pacman" "$FAKE_BIN/sudo" "$FAKE_BIN/paru"
+    'printf "%s %s\n" "${0##*/}" "$*" >> "$PACKAGE_TEST_LOG"' > "$TEST_ROOT/helper"
+chmod +x -- "$FAKE_BIN/pacman" "$FAKE_BIN/sudo" "$TEST_ROOT/helper"
 for command_name in bash chmod dirname mkdir mktemp rm; do
     ln -s -- "/usr/bin/$command_name" "$FAKE_BIN/$command_name"
 done
 
+: > "$PACKAGE_TEST_LOG"
 runner=()
 if [[ $EUID -eq 0 ]]; then
     command -v runuser >/dev/null 2>&1 || {
@@ -161,35 +161,56 @@ if [[ $EUID -eq 0 ]]; then
     runner=(/usr/bin/runuser -u nobody --)
 fi
 
-if "${runner[@]}" /usr/bin/env \
-    PATH="$FAKE_BIN" \
-    WAYLAND_DISPLAY=wayland-test DISPLAY=:1 \
-    PACKAGE_TEST_BIN="$PACKAGE_TEST_BIN" PACKAGE_TEST_LOG="$PACKAGE_TEST_LOG" \
-    "$REPO_ROOT/scripts/install-packages.sh" --profile core --yes </dev/null \
-    > "$TEST_ROOT/aur-blocked.log" 2>&1; then
+installer="$REPO_ROOT/scripts/install-packages.sh"
+install_packages() {
+    : > "$PACKAGE_TEST_LOG"
+    "${runner[@]}" /usr/bin/env -i PATH="$FAKE_BIN" PACKAGE_TEST_LOG="$PACKAGE_TEST_LOG" \
+        "$installer" --profile core "$@" </dev/null \
+        > "$TEST_ROOT/output" 2>&1
+}
+
+# A missing helper must block even the repository half of a mixed install.
+if install_packages --yes --allow-aur; then
+    printf 'AUR installation proceeded without a helper.\n' >&2
+    exit 1
+fi
+[[ ! -s $PACKAGE_TEST_LOG ]]
+rg -q 'paru or yay' "$TEST_ROOT/output"
+
+install_packages --dry-run
+[[ ! -s $PACKAGE_TEST_LOG ]]
+rg -Fq 'sudo pacman -S --needed -- git' "$TEST_ROOT/output"
+rg -Fxq '  oh-my-zsh-git' "$TEST_ROOT/output"
+rg -Fq -- '--allow-aur' "$TEST_ROOT/output"
+rg -Fq 'paru or yay' "$TEST_ROOT/output"
+
+# An unusable paru file must not hide an executable yay.
+: > "$FAKE_BIN/paru"
+ln -s -- "$TEST_ROOT/helper" "$FAKE_BIN/yay"
+if install_packages --yes; then
     printf 'AUR packages were accepted without explicit authorization.\n' >&2
     exit 1
 fi
-rg -q 'Re-run with --allow-aur' "$TEST_ROOT/aur-blocked.log"
+rg -q 'Re-run with --allow-aur' "$TEST_ROOT/output"
 [[ ! -s $PACKAGE_TEST_LOG ]]
 
-"${runner[@]}" /usr/bin/env \
-    PATH="$FAKE_BIN" \
-    WAYLAND_DISPLAY=wayland-test DISPLAY=:1 \
-    PACKAGE_TEST_BIN="$PACKAGE_TEST_BIN" PACKAGE_TEST_LOG="$PACKAGE_TEST_LOG" \
-    "$REPO_ROOT/scripts/install-packages.sh" --profile core --yes --allow-aur </dev/null
+# Match every privileged call and build argument, including their order.
+repo_log() {
+    local command="pacman -S --needed --noconfirm -- $1"
+    printf '%s\n' 'sudo -n -v' "sudo $command" "$command"
+}
+aur_flags='--sudoloop --useask -S --needed -- oh-my-zsh-git oh-my-posh-bin'
+install_packages --yes --allow-aur
+[[ $(<"$PACKAGE_TEST_LOG") == "$(repo_log git)"$'\n'"yay $aur_flags" ]]
 
-[[ $(rg -c '^sudo -n -v$' "$PACKAGE_TEST_LOG") -eq 1 ]]
-rg -q '^paru --sudoloop --useask -S --needed -- oh-my-zsh-git oh-my-posh-bin$' \
-    "$PACKAGE_TEST_LOG"
-if rg -q -- '--noconfirm' "$PACKAGE_TEST_LOG"; then
-    printf 'AUR installation bypassed interactive package review.\n' >&2
-    exit 1
-fi
-if rg -q 'pkexec|(^|[[:space:]])--sudo([[:space:]]|$)' "$PACKAGE_TEST_LOG"; then
-    printf 'Unexpected per-transaction authorization command found.\n' >&2
-    exit 1
-fi
+rm -- "$FAKE_BIN/paru"
+ln -s -- "$TEST_ROOT/helper" "$FAKE_BIN/paru"
+install_packages --yes --allow-aur
+[[ $(<"$PACKAGE_TEST_LOG") == "$(repo_log git)"$'\n'"paru $aur_flags" ]]
+install_packages --dry-run --allow-aur
+[[ ! -s $PACKAGE_TEST_LOG ]]
+rg -Fq "paru $aur_flags" "$TEST_ROOT/output"
+rm -- "$FAKE_BIN/paru" "$FAKE_BIN/yay"
 
 # Exercise manifest validation in a disposable repository, with all package
 # and authorization commands mocked. Invalid input must fail before any call.
@@ -199,24 +220,32 @@ cp -- "$REPO_ROOT/scripts/install-packages.sh" "$REPO_ROOT/scripts/lib.sh" "$fix
 if [[ $EUID -eq 0 ]]; then
     chown -R nobody "$fixture"
 fi
+installer="$fixture/scripts/install-packages.sh"
 for invalid in '--invalid-option' 'name|' '|name' 'name||other' '../name' '.name' 'name;other'; do
     printf '%s\n' "$invalid" > "$fixture/packages/arch/core.txt"
-    : > "$PACKAGE_TEST_LOG"
-    if "${runner[@]}" /usr/bin/env PATH="$FAKE_BIN" \
-        PACKAGE_TEST_LOG="$PACKAGE_TEST_LOG" \
-        "$fixture/scripts/install-packages.sh" --profile core --yes \
-        > "$TEST_ROOT/invalid.log" 2>&1; then
+    if install_packages --yes; then
         printf 'Invalid manifest was accepted.\n' >&2
         exit 1
     fi
-    rg -q 'Invalid package specification' "$TEST_ROOT/invalid.log"
+    rg -q 'Invalid package specification' "$TEST_ROOT/output"
     [[ ! -s $PACKAGE_TEST_LOG ]]
 done
 
-printf '%s\n' 'valid-name|other.name' 'libc++' '@valid' > "$fixture/packages/arch/core.txt"
-"${runner[@]}" /usr/bin/env PATH="$FAKE_BIN" \
-    PACKAGE_TEST_LOG="$PACKAGE_TEST_LOG" \
-    "$fixture/scripts/install-packages.sh" --profile core --yes >/dev/null
+# A later installed provider wins even when the first alternative is in a repo.
+printf '%s\n' 'valid-name|other.name' 'walker|installed-provider' 'elephant-all' \
+    'libc++' '@valid' > "$fixture/packages/arch/core.txt"
+install_packages --yes
 [[ ! -s $PACKAGE_TEST_LOG ]]
+
+# Prefer a later repository alternative to the first AUR candidate.
+printf '%s\n' 'walker-bin|walker' > "$fixture/packages/arch/core.txt"
+install_packages --yes
+[[ $(<"$PACKAGE_TEST_LOG") == "$(repo_log walker)" ]]
+
+# With only AUR alternatives, use the first candidate without requiring --yes.
+printf '%s\n' 'oh-my-zsh-git|walker-bin' > "$fixture/packages/arch/core.txt"
+ln -s -- "$TEST_ROOT/helper" "$FAKE_BIN/paru"
+install_packages --allow-aur
+[[ $(<"$PACKAGE_TEST_LOG") == $'sudo -n -v\nparu --sudoloop --useask -S --needed -- oh-my-zsh-git' ]]
 
 printf 'Package bootstrap validates manifests, gates AUR builds, and preserves one sudo session.\n'
