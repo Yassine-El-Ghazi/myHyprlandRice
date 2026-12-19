@@ -325,7 +325,7 @@ else
 fi
 
 if command -v flatpak >/dev/null 2>&1 && \
-    flatpak remotes --columns=name 2>/dev/null | grep -Fxq ml4w-repo; then
+    flatpak remotes --columns=name 2>/dev/null | grep -Fx ml4w-repo >/dev/null; then
     problem "Obsolete Flatpak remote 'ml4w-repo' remains (run scripts/repair-flatpak.sh)"
 else
     ok 'No obsolete ML4W Flatpak remote is configured'

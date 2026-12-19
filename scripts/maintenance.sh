@@ -305,7 +305,7 @@ flatpak_repair_count() {
     command -v flatpak >/dev/null 2>&1 || return 0
     for scope in user system; do
         if flatpak remotes "--$scope" --columns=name 2>/dev/null | \
-            grep -Fxq -- ml4w-repo; then
+            grep -Fx -- ml4w-repo >/dev/null; then
             FLATPAK_REPAIR_COUNT=$((FLATPAK_REPAIR_COUNT + 1))
         fi
     done

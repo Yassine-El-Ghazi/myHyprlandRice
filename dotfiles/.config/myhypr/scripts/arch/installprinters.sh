@@ -52,7 +52,7 @@ pacman_args=(sudo pacman -S --needed)
 "${pacman_args[@]}" "${packages[@]}"
 sudo systemctl enable --now cups.service
 if systemctl list-unit-files avahi-daemon.service --no-legend 2>/dev/null | \
-    grep -q '^avahi-daemon\.service'; then
+    grep '^avahi-daemon\.service' >/dev/null; then
     sudo systemctl enable --now avahi-daemon.service
 fi
 

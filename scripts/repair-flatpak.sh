@@ -85,7 +85,7 @@ if [[ ${removed_scope[user]} -eq 1 || ${removed_scope[system]} -eq 1 ]]; then
             die "Could not re-check $scope Flatpak remotes safely."
         fi
         if ! grep -Fvx -- "$LEGACY_REMOTE" <<< "$remaining" | \
-            grep -q '[^[:space:]]'; then
+            grep '[^[:space:]]' >/dev/null; then
             continue
         fi
         if [[ $scope == user ]]; then
