@@ -79,7 +79,7 @@ def current_value(setting: dict[str, Any]) -> str:
     if mode == "overwrite":
         return target.read_text(encoding="utf-8").strip()
 
-    pattern = str(setting.get("match", ""))
+    pattern = str(setting.get("read_match", setting.get("match", "")))
     checkpoint = str(setting.get("checkpoint", ""))
     checkpoint_seen = not checkpoint
     for raw_line in target.read_text(encoding="utf-8").splitlines():
@@ -88,6 +88,8 @@ def current_value(setting: dict[str, Any]) -> str:
             continue
         captured = capture_pattern(pattern, raw_line)
         if captured is not None:
+            if setting.get("type") == "choose" and captured not in declared_choices(setting):
+                return default
             return captured
     return default
 

@@ -28,7 +28,7 @@ class SettingsCtlTests(unittest.TestCase):
 
         self.choice = self.root / "settings/choice"
         self.replace = self.root / "settings/replace.conf"
-        self.replace.write_text("# before\n# marker\nvalue = old\n", encoding="utf-8")
+        self.replace.write_text("value = before\n# marker\nvalue = old\n", encoding="utf-8")
         self.variant_selector = self.root / "settings/variant.conf"
         self.variant_selector.write_text("source = variants/direct.conf\n", encoding="utf-8")
         self.variants = self.root / "variants"
@@ -123,13 +123,66 @@ class SettingsCtlTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(self.choice.stat().st_mode), 0o640)
         self.assertFalse(list(self.choice.parent.glob(".choice.*")))
 
+    def shipped_setting(self, name: str) -> Path:
+        schema = REPO_ROOT / "dotfiles/.config/myhypr/settings-schema.json"
+        self.environment["MYHYPR_SETTINGS_SCHEMA"] = str(schema)
+        relative = Path(".config/myhypr/settings") / name
+        target = self.root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((REPO_ROOT / "defaults" / relative).read_bytes())
+        return target
+
+    def test_rofi_border_round_trip(self) -> None:
+        border = self.shipped_setting("rofi-border.rasi")
+        border.chmod(0o640)
+        for value in "0123450":
+            with self.subTest(value=value):
+                self.run_ctl("set", "rofi_bordersize", value)
+                self.assertEqual(self.run_ctl("get", "rofi_bordersize").stdout, value)
+                self.assertEqual(border.read_bytes(), f"* {{ border-width: {value}px; }}\n".encode())
+                self.assertEqual(stat.S_IMODE(border.stat().st_mode), 0o640)
+
+    def test_existing_rofi_border_is_read_only_and_rejects_invalid_updates(self) -> None:
+        border = self.shipped_setting("rofi-border.rasi")
+        original = b"* { border-width: 4px; }\n"
+        border.write_bytes(original)
+        before = border.stat()
+        self.assertEqual(self.run_ctl("get", "rofi_bordersize").stdout, "4")
+        for value in ("-1", "6", "2px", "3\n4"):
+            self.run_ctl("set", "rofi_bordersize", value, success=False)
+        self.assertEqual(border.read_bytes(), original)
+        self.assertEqual(border.stat().st_ino, before.st_ino)
+        self.assertEqual(border.stat().st_mtime_ns, before.st_mtime_ns)
+
+    def test_missing_or_malformed_rofi_border_uses_default(self) -> None:
+        border = self.shipped_setting("rofi-border.rasi")
+        border.unlink()
+        self.assertEqual(self.run_ctl("get", "rofi_bordersize").stdout, "2")
+        self.run_ctl("set", "rofi_bordersize", "3", success=False)
+        self.assertFalse(border.exists())
+        for content in (
+            b"* { border-width: badpx; }\n",
+            b"* { border-width: 6px; }\n",
+            b"/* border-width: 5px */\n",
+        ):
+            border.write_bytes(content)
+            self.assertEqual(self.run_ctl("get", "rofi_bordersize").stdout, "2")
+            self.assertEqual(border.read_bytes(), content)
+
+    def test_rofi_font_round_trip(self) -> None:
+        font = self.shipped_setting("rofi-font.rasi")
+        self.run_ctl("set", "rofi_font", "Sans 12")
+        self.assertEqual(self.run_ctl("get", "rofi_font").stdout, "Sans 12")
+        self.assertEqual(font.read_bytes(), b'configuration { font: "Sans 12"; }\n')
+
     def test_replace_honors_checkpoint(self) -> None:
         self.assertEqual(self.run_ctl("get", "replace").stdout, "old")
         self.run_ctl("set", "replace", "new value")
         self.assertEqual(
             self.replace.read_text(encoding="utf-8"),
-            "# before\n# marker\nvalue = new value\n",
+            "value = before\n# marker\nvalue = new value\n",
         )
+        self.assertEqual(self.run_ctl("get", "replace").stdout, "new value")
 
     def test_invalid_choice_and_multiline_values_are_rejected(self) -> None:
         self.run_ctl("set", "choice", "three", success=False)
@@ -142,6 +195,7 @@ class SettingsCtlTests(unittest.TestCase):
             "direct.conf\nlinked.conf\n",
         )
         self.run_ctl("set", "variant", "linked.conf")
+        self.assertEqual(self.run_ctl("get", "variant").stdout, "linked.conf")
         self.assertEqual(
             self.variant_selector.read_text(encoding="utf-8"),
             "source = variants/linked.conf\n",

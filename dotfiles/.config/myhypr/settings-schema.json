@@ -80,6 +80,7 @@
       "type": "choose",
       "mode": "replace",
       "match": "border-width: .*px",
+      "read_match": "\\* \\{ border-width: .*px; \\}",
       "default": "2",
       "options": ["0", "1", "2","3","4","5"]
     },{
