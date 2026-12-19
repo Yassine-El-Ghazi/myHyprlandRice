@@ -63,7 +63,8 @@ def target_path(raw_path: str) -> Path:
 
 def capture_pattern(pattern: str, line: str) -> str | None:
     if ".*" not in pattern:
-        return line if re.search(pattern, line) else None
+        match = re.search(pattern, line)
+        return match.groupdict().get("value", line) if match else None
     capture = pattern.replace(".*", "(.*)", 1)
     match = re.fullmatch(capture, line)
     return match.group(1) if match else None
@@ -171,13 +172,17 @@ def replace_value(setting: dict[str, Any], value: str) -> None:
     checkpoint_seen = not checkpoint
     replaced = False
     output: list[str] = []
-    for line in target.read_text(encoding="utf-8").splitlines(keepends=True):
+    for line in target.read_bytes().decode("utf-8").splitlines(keepends=True):
         bare_line = line.rstrip("\r\n")
         if not checkpoint_seen:
             checkpoint_seen = re.search(checkpoint, bare_line) is not None
-        elif not replaced and re.search(pattern, bare_line):
-            newline = "\n" if line.endswith("\n") else ""
-            line = re.sub(pattern, lambda _match: replacement, bare_line, count=1) + newline
+        elif not replaced and (match := re.search(pattern, bare_line)):
+            # A named value limits the edit to the capture, preserving the surrounding rule.
+            if "value" in match.re.groupindex:
+                start, end = match.span("value")
+                line = line[:start] + value + line[end:]
+            else:
+                line = line[:match.start()] + replacement + line[match.end():]
             replaced = True
         output.append(line)
     if not replaced:

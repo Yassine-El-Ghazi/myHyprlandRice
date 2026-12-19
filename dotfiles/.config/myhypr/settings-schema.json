@@ -79,8 +79,7 @@
       "file": "~/.config/myhypr/settings/rofi-border.rasi",
       "type": "choose",
       "mode": "replace",
-      "match": "border-width: .*px",
-      "read_match": "\\* \\{ border-width: .*px; \\}",
+      "match": "^\\s*\\*\\s*\\{(?:[^;{}]*;)*?\\s*border-width\\s*:\\s*(?P<value>[0-9]+)px\\s*;[^{}]*\\}",
       "default": "2",
       "options": ["0", "1", "2","3","4","5"]
     },{
