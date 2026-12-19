@@ -142,6 +142,29 @@ class SettingsCtlTests(unittest.TestCase):
                 self.assertEqual(border.read_bytes(), f"* {{ border-width: {value}px; }}\n".encode())
                 self.assertEqual(stat.S_IMODE(border.stat().st_mode), 0o640)
 
+    def test_rofi_border_preserves_other_declarations_and_spacing(self) -> None:
+        border = self.shipped_setting("rofi-border.rasi")
+        # A failed read must be distinguishable even when saving the shipped default.
+        groups = json.loads(Path(self.environment["MYHYPR_SETTINGS_SCHEMA"]).read_text(encoding="utf-8"))
+        setting = next(s for g in groups for s in g["settings"] if s["id"] == "rofi_bordersize")
+        setting["default"] = "1"
+        self.schema.write_text(json.dumps(groups), encoding="utf-8")
+        self.environment["MYHYPR_SETTINGS_SCHEMA"] = str(self.schema)
+
+        for rule in (
+            b"  * { border-width: 4px; }  \n",
+            b"*{border-width:4px;}",
+            b"* { padding: 1px; border-width: 4px; margin: 8px; }\r\n",
+            b"/* border-width: 5px; */\nwindow { border-width: 0px; }\n*\t{ border-width :\t4px ; }\n",
+        ):
+            with self.subTest(rule=rule):
+                border.write_bytes(rule)
+                self.assertEqual(self.run_ctl("get", "rofi_bordersize").stdout, "4")
+                for value in ("2", "2", "5"):
+                    self.run_ctl("set", "rofi_bordersize", value)
+                    self.assertEqual(border.read_bytes(), rule.replace(b"4px", value.encode() + b"px"))
+                    self.assertEqual(self.run_ctl("get", "rofi_bordersize").stdout, value)
+
     def test_existing_rofi_border_is_read_only_and_rejects_invalid_updates(self) -> None:
         border = self.shipped_setting("rofi-border.rasi")
         original = b"* { border-width: 4px; }\n"
@@ -162,12 +185,19 @@ class SettingsCtlTests(unittest.TestCase):
         self.assertFalse(border.exists())
         for content in (
             b"* { border-width: badpx; }\n",
-            b"* { border-width: 6px; }\n",
             b"/* border-width: 5px */\n",
+            b"* { other-border-width: 4px; }\n",
+            b"* { border-width: 4px; \n",
         ):
             border.write_bytes(content)
             self.assertEqual(self.run_ctl("get", "rofi_bordersize").stdout, "2")
+            self.run_ctl("set", "rofi_bordersize", "3", success=False)
             self.assertEqual(border.read_bytes(), content)
+
+        border.write_bytes(b"* { border-width: 6px; }\n")
+        self.assertEqual(self.run_ctl("get", "rofi_bordersize").stdout, "2")
+        self.run_ctl("set", "rofi_bordersize", "3")
+        self.assertEqual(self.run_ctl("get", "rofi_bordersize").stdout, "3")
 
     def test_rofi_font_round_trip(self) -> None:
         font = self.shipped_setting("rofi-font.rasi")
