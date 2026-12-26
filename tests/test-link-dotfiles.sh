@@ -12,6 +12,39 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Stow sees generated files even when Git omits them from the linker's preflight.
+(
+    export HOME="$TEST_HOME/stow-ignore"
+    mkdir -p -- "$HOME/dotfiles" "$HOME/target"
+    cd -- "$HOME"
+    cp -- "$REPO_ROOT/dotfiles/.stow-local-ignore" dotfiles/
+    caches=(__pycache__ .config/tools/__pycache__)
+    ignored=(module.pyc .config/tools/module.pyc .config/tools/module.pyo
+        .config/hypr/local.lua .config/hypr/colors.lua .env)
+    linked=(.config/tools/module.py .config/tools/runner .config/tools/module.pyd
+        module.so module.pyc.txt modulexpyo __pycache__-notes)
+    for path in "${caches[@]}"; do
+        mkdir -p -- "dotfiles/$path"
+        touch "dotfiles/$path/marker" "dotfiles/$path/module.pyc"
+    done
+    mkdir -p -- dotfiles/.config/hypr
+    for path in "${ignored[@]}" "${linked[@]}"; do
+        touch "dotfiles/$path"
+    done
+    chmod +x dotfiles/.config/tools/runner
+
+    for action in --stow --restow --restow; do
+        stow "$action" --no-folding --dir "$HOME" --target "$HOME/target" dotfiles
+        for path in "${caches[@]}" "${ignored[@]}"; do
+            [[ -e dotfiles/$path && ! -e target/$path && ! -L target/$path ]]
+        done
+        for path in "${linked[@]}"; do
+            [[ -L target/$path && target/$path -ef dotfiles/$path ]]
+        done
+        [[ -x target/.config/tools/runner ]]
+    done
+)
+
 mkdir -p -- "$TEST_HOME/.config/hypr/conf/retired"
 ln -s -- "$REPO_ROOT/dotfiles/.config/hypr/conf/retired/legacy.conf" \
     "$TEST_HOME/.config/hypr/conf/retired/legacy.conf"
