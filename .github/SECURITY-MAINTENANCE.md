@@ -26,8 +26,10 @@ the official archlinux:base-devel registry manifest; do not assume GitHub
 Actions Dependabot updates container-image digests. Verify the new image and run
 validation before accepting a digest change.
 
-CI runs maintenance and wallpaper tests alongside the other checks on one
-runner. Omit `--parallel` for sequential local validation.
+CI splits validation across four groups on one runner. The Git history audit
+runs alongside them. Both must pass. A final scan checks the worktree after
+validation and includes history again if the parallel step failed or was
+skipped. Omit `--parallel` for sequential local validation.
 
 Local verification from the repository root:
 

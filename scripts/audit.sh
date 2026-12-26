@@ -7,6 +7,7 @@ source "$SCRIPT_DIR/lib.sh"
 
 MODE=worktree
 RUN_HISTORY=0
+HISTORY_ONLY=0
 RUN_VALIDATION=1
 audit_snapshot=''
 audit_workspace=''
@@ -20,10 +21,16 @@ cleanup() {
 }
 trap cleanup EXIT
 
+arg_count=$#
 while (($#)); do
     case $1 in
         --staged)
             MODE=staged
+            shift
+            ;;
+        --history-only)
+            HISTORY_ONLY=1
+            RUN_HISTORY=1
             shift
             ;;
         --history)
@@ -35,12 +42,16 @@ while (($#)); do
             shift
             ;;
         -h|--help)
-            printf 'Usage: scripts/audit.sh [--staged] [--history] [--scan-only]\n'
+            printf 'Usage: scripts/audit.sh [--staged] [--history] [--scan-only] | --history-only\n'
             exit 0
             ;;
         *) die "Unknown option: $1" ;;
     esac
 done
+
+if (( HISTORY_ONLY && arg_count != 1 )); then
+    die '--history-only must be used alone.'
+fi
 
 cd -- "$REPO_ROOT"
 require_command rg
@@ -49,20 +60,23 @@ umask 077
 audit_workspace=$(mktemp -d "${TMPDIR:-/tmp}/myhypr-audit-scan.XXXXXXXX")
 scan_file="$audit_workspace/content"
 
-if [[ $MODE == staged ]]; then
-    git diff --cached --name-only -z --diff-filter=ACMR > "$audit_workspace/files" || \
-        die 'Unable to inventory staged files.'
-else
-    git ls-files -z --cached --others --exclude-standard > "$audit_workspace/files" || \
-        die 'Unable to inventory worktree files.'
-fi
-mapfile -d '' files < "$audit_workspace/files"
-if [[ $MODE != staged ]]; then
-    existing_files=()
-    for file in "${files[@]}"; do
-        [[ -e $file || -L $file ]] && existing_files+=("$file")
-    done
-    files=("${existing_files[@]}")
+files=()
+if (( ! HISTORY_ONLY )); then
+    if [[ $MODE == staged ]]; then
+        git diff --cached --name-only -z --diff-filter=ACMR > "$audit_workspace/files" || \
+            die 'Unable to inventory staged files.'
+    else
+        git ls-files -z --cached --others --exclude-standard > "$audit_workspace/files" || \
+            die 'Unable to inventory worktree files.'
+    fi
+    mapfile -d '' files < "$audit_workspace/files"
+    if [[ $MODE != staged ]]; then
+        existing_files=()
+        for file in "${files[@]}"; do
+            [[ -e $file || -L $file ]] && existing_files+=("$file")
+        done
+        files=("${existing_files[@]}")
+    fi
 fi
 
 failures=0
@@ -189,10 +203,12 @@ for file in "${files[@]}"; do
     fi
 done
 
-large_file_args=()
-[[ $MODE != staged ]] || large_file_args+=(--staged)
-if ! "$SCRIPT_DIR/audit-large-files.sh" "${large_file_args[@]}"; then
-    failures=$((failures + 1))
+if (( ! HISTORY_ONLY )); then
+    large_file_args=()
+    [[ $MODE != staged ]] || large_file_args+=(--staged)
+    if ! "$SCRIPT_DIR/audit-large-files.sh" "${large_file_args[@]}"; then
+        failures=$((failures + 1))
+    fi
 fi
 
 gitleaks_works() {
@@ -219,7 +235,7 @@ else
     die 'Gitleaks is unavailable; audit incomplete.'
 fi
 
-if [[ $gitleaks_ready -eq 1 ]]; then
+if (( ! HISTORY_ONLY && gitleaks_ready )); then
     if [[ $MODE == staged ]]; then
         if ! gitleaks git --pre-commit --staged --redact --no-banner .; then
             warn 'Gitleaks reported a staged secret.'
@@ -289,6 +305,12 @@ if [[ $RUN_HISTORY -eq 1 ]]; then
             failures=$((failures + 1))
         fi
     fi
+fi
+
+if (( HISTORY_ONLY )); then
+    (( failures == 0 )) || die "$failures Git history audit finding(s)."
+    success 'Git history audit passed.'
+    exit 0
 fi
 
 if [[ $MODE == staged ]]; then
