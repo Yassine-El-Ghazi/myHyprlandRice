@@ -38,6 +38,26 @@ for shell_name in bash fish; do
     done
 done
 
+(
+    export HOME="$TEST_ROOT/fixture-home"
+    wrapper="$HOME/.config/myhypr/scripts/installupdates.sh"
+    mkdir -p -- "${wrapper%/*}"
+    printf '%s\n' '#!/bin/sh' 'echo "interactive:$#"' > "$wrapper"
+    chmod +x "$wrapper"
+
+    check_updates() {
+        local actual
+        actual=$("$@")
+        [[ $actual == interactive:0 ]]
+    }
+    config="$REPO_ROOT/dotfiles/.config"
+    run_alias='source "$1" && alias updates >/dev/null && eval updates'
+    check_updates bash --noprofile --norc -O expand_aliases -c "$run_alias" _ "$config/bashrc/10-aliases"
+    check_updates zsh -dfc "$run_alias" _ "$config/zshrc/25-aliases"
+    check_updates fish --no-config -c 'source $argv[1]; and functions -q updates; and updates' \
+        "$config/fish/conf.d/10-aliases.fish"
+)
+
 fish_init="$REPO_ROOT/dotfiles/.config/fish/conf.d/00_init.fish"
 check_editor() {
     local expected=$1
