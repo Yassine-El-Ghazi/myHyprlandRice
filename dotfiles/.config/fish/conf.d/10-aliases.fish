@@ -18,6 +18,7 @@ alias vim='$EDITOR'
 alias ts='~/.config/myhypr/scripts/arch/snapshot.sh'
 alias wifi='nmtui'
 alias cleanup='~/.config/myhypr/scripts/arch/cleanup.sh'
+alias updates='~/.config/myhypr/scripts/installupdates.sh'
 
 # -----------------------------------------------------
 # MyHypr controls
