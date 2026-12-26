@@ -10,6 +10,10 @@ Thumbs\.db
 .+~
 .+\.(?:bak|backup|orig|rej|swp|swo|tmp|temp)
 
+# Python caches and bytecode.
+__pycache__
+.*\.py[co]
+
 # Private material must never be linked out of the working tree.
 \.env(?:\..*)?
 .+\.(?:key|pem|p12|pfx|kdbx)
