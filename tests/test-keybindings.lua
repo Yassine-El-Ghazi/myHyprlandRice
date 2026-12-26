@@ -3,7 +3,7 @@ if source:sub(1, 1) ~= "/" then
     source = assert(os.getenv("PWD"), "PWD is unavailable") .. "/" .. source
 end
 local repo_root = assert(source:match("^(.*)/tests/test%-keybindings%.lua$"))
-local expected_counts = { default = 111, fr = 107 }
+local expected_counts = { default = 111, fr = 106 }
 local required = {
     default = {
         "SUPER + SHIFT + T", "SUPER + SHIFT + A", "SUPER + ALT + G",
@@ -47,6 +47,7 @@ end
 
 local function load_variant(name)
     local bindings = {}
+    local submap = ""
     local dsp = namespace("hl.dsp.")
     dsp.window = namespace("hl.dsp.window.")
     dsp.group = namespace("hl.dsp.group.")
@@ -54,10 +55,17 @@ local function load_variant(name)
     dsp.workspace = namespace("hl.dsp.workspace.")
     local mock_hl = {
         dsp = dsp,
+        define_submap = function(map, callback)
+            local previous = submap
+            submap = map
+            callback()
+            submap = previous
+        end,
         bind = function(key, action, flags)
             assert(type(key) == "string" and action ~= nil)
             bindings[#bindings + 1] = {
                 key = key,
+                submap = submap,
                 action = action,
                 flags = flags or {},
             }
@@ -75,6 +83,50 @@ local function load_variant(name)
     return bindings
 end
 
+local function trigger(key, flags, submap)
+    local parts = {}
+    for part in key:upper():gmatch("[^%s+]+") do
+        parts[#parts + 1] = part
+    end
+    local symbol = table.remove(parts)
+    table.sort(parts)
+    parts[#parts + 1] = symbol
+
+    -- Repeating and locked binds still fire on an ordinary press.
+    local event = flags.drag and "drag" or flags.click and "click" or
+        flags.long_press and "long_press" or flags.release and "release" or "press"
+    return table.concat({ submap, event, table.concat(parts, "+") }, ":")
+end
+
+local function check_combinations(name, bindings)
+    local groups = {}
+    local alt_tab = trigger("ALT + Tab", {}, "")
+    for _, binding in ipairs(bindings) do
+        local id = trigger(binding.key, binding.flags, binding.submap)
+        local group = groups[id] or {}
+        group[#group + 1] = binding
+        groups[id] = group
+        assert(#group == 1 or (id == alt_tab and #group == 2),
+            name .. " duplicate binding: " .. binding.key)
+    end
+
+    local pair = groups[alt_tab] or {}
+    assert(#pair == 2 and pair[1].flags.repeating and pair[2].flags.repeating and
+        pair[1].action.kind == "hl.dsp.window.cycle_next" and
+        pair[1].action.args[1].next == true and
+        pair[2].action.kind == "hl.dsp.window.bring_to_top",
+        name .. " Alt+Tab must cycle then raise the active window")
+
+    for key, command in pairs({
+        ["SUPER + SHIFT + S"] = "~/.config/myhypr/scripts/sidepad.sh --select",
+        ["SUPER + PRINT"] = "~/.config/hypr/scripts/screenshot.sh",
+    }) do
+        local group = groups[trigger(key, {}, "")]
+        assert(group and group[1].action.kind == "hl.dsp.exec_cmd" and
+            group[1].action.args[1] == command, name .. " wrong command for " .. key)
+    end
+end
+
 for _, name in ipairs({ "default", "fr" }) do
     local legacy = io.open(
         repo_root .. "/dotfiles/.config/hypr/conf/keybindings/" .. name .. ".conf",
@@ -85,6 +137,7 @@ end
 
 for _, name in ipairs({ "default", "fr" }) do
     local bindings = load_variant(name)
+    check_combinations(name, bindings)
     assert(#bindings == expected_counts[name], name .. " binding count changed")
     local keys = {}
     local direct_all_float = false
