@@ -2,7 +2,7 @@ name: Validate
 
 on:
   push:
-    branches: ['**']
+    branches: [main]
     tags: ['myhypr-update/**']
   pull_request:
   workflow_dispatch:
@@ -81,7 +81,7 @@ jobs:
         run: |
           validator_home=$(getent passwd myhypr-validator | cut -d: -f6)
           runuser --user myhypr-validator -- env HOME="$validator_home" \
-            ./scripts/check.sh --require-tools
+            ./scripts/check.sh --require-tools --parallel
 
       - name: Audit worktree and history
         if: ${{ !cancelled() && steps.prepare_validator.outcome == 'success' }}

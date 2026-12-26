@@ -1,7 +1,10 @@
 # Automated security maintenance
 
-Validate runs on pushes, pull requests, manual dispatch, and Tuesdays at 06:23
-UTC. Scheduled workflows use the default branch. GitHub can delay schedules and
+Validate runs on pull requests, pushes to `main` or `myhypr-update/**` tags,
+manual dispatch, and Tuesdays at 06:23 UTC. Open a draft pull request for
+validation before a branch is ready for review.
+
+Scheduled workflows use the default branch. GitHub can delay schedules and
 disables them on public repositories after 60 days of inactivity; check Actions
 if expected runs stop.
 
@@ -23,10 +26,13 @@ the official archlinux:base-devel registry manifest; do not assume GitHub
 Actions Dependabot updates container-image digests. Verify the new image and run
 validation before accepting a digest change.
 
+CI runs maintenance and wallpaper tests alongside the other checks on one
+runner. Omit `--parallel` for sequential local validation.
+
 Local verification from the repository root:
 
 ```sh
-./scripts/check.sh --require-tools
+./scripts/check.sh --require-tools --parallel
 ./scripts/audit.sh --history --scan-only
 uvx zizmor==1.30.1 --offline --persona pedantic .github/workflows
 ```
