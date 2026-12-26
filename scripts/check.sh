@@ -5,11 +5,16 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/lib.sh
 source "$SCRIPT_DIR/lib.sh"
 
+PARALLEL=0
 QUICK=0
 REQUIRE_TOOLS=0
 
 while (($#)); do
     case $1 in
+        --parallel)
+            PARALLEL=1
+            shift
+            ;;
         --quick)
             QUICK=1
             shift
@@ -19,7 +24,7 @@ while (($#)); do
             shift
             ;;
         -h|--help)
-            printf 'Usage: scripts/check.sh [--quick] [--require-tools]\n'
+            printf 'Usage: scripts/check.sh [--parallel] [--quick] [--require-tools]\n'
             exit 0
             ;;
         *) die "Unknown option: $1" ;;
@@ -50,6 +55,65 @@ run_check() {
         failures=$((failures + 1))
     fi
 }
+
+maintenance_checks() {
+    run_check 'Atomic maintenance transaction behavior' \
+        "$REPO_ROOT/tests/test-maintenance-transaction.sh"
+    run_check 'Universal maintenance recovery behavior' \
+        "$REPO_ROOT/tests/test-maintenance-recovery.sh"
+    run_check 'Snapshot recovery provider behavior' \
+        "$REPO_ROOT/tests/test-maintenance-snapshot.sh"
+    run_check 'Incoming Git candidate behavior' \
+        "$REPO_ROOT/tests/test-maintenance-git.sh"
+    run_check 'Postflight health evidence behavior' \
+        "$REPO_ROOT/tests/test-maintenance-postflight.sh"
+    run_check 'Maintenance preflight behavior' \
+        "$REPO_ROOT/tests/test-maintenance-preflight.sh"
+    run_check 'Transactional dotfiles maintenance behavior' \
+        "$REPO_ROOT/tests/test-maintenance-dotfiles.sh"
+    run_check 'Transactional system maintenance behavior' \
+        "$REPO_ROOT/tests/test-maintenance-system.sh"
+    run_check 'Maintenance status and recovery CLI behavior' \
+        "$REPO_ROOT/tests/test-maintenance-cli.sh"
+}
+
+wallpaper_checks() {
+    run_check 'Wallpaper selection pipeline' python3 "$REPO_ROOT/tests/test-wallpaper-pipeline.py"
+    if ! python3 -c '
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, GObject, Gtk
+' >/dev/null 2>&1; then
+        skip 'Visual wallpaper picker requires PyGObject, GTK 4, and GdkPixbuf'
+    elif ! command -v xvfb-run >/dev/null 2>&1 || ! command -v Xvfb >/dev/null 2>&1 || \
+        ! command -v xauth >/dev/null 2>&1; then
+        skip 'Visual wallpaper picker requires xvfb-run, Xvfb, and xauth'
+    else
+        run_check 'Visual wallpaper picker' python3 "$REPO_ROOT/tests/test-visual-wallpaper-picker.py"
+    fi
+    run_check 'Wallpaper setting reader behavior' "$REPO_ROOT/tests/test-wallpaper-settings.sh"
+}
+
+# Each background shell has its own counters. Keep its diagnostics together
+# and only accept a completed result after a successful wait.
+run_worker() {
+    local failures=0 skips=0
+    "$1"
+    printf '%d %d\n' "$failures" "$skips" > "$worker_dir/$1.counts"
+}
+
+if (( PARALLEL )); then
+    worker_dir=$(mktemp -d "${TMPDIR:-/tmp}/myhypr-check.XXXXXXXX")
+    trap 'rm -rf -- "$worker_dir"' EXIT
+    declare -A workers
+    for group in maintenance_checks wallpaper_checks; do
+        run_worker "$group" > "$worker_dir/$group.log" 2>&1 &
+        workers[$group]=$!
+    done
+fi
 
 mapfile -d '' bash_files < <(
     rg -l -0 --hidden --glob '!.git/**' '^#!.*/(env[[:space:]]+)?bash$' \
@@ -147,24 +211,9 @@ run_check 'Validation tool and runtime isolation' \
     "$REPO_ROOT/tests/test-validation-environment.sh"
 run_check 'Private baseline evidence behavior' \
     "$REPO_ROOT/tests/test-baseline-evidence.sh"
-run_check 'Atomic maintenance transaction behavior' \
-    "$REPO_ROOT/tests/test-maintenance-transaction.sh"
-run_check 'Universal maintenance recovery behavior' \
-    "$REPO_ROOT/tests/test-maintenance-recovery.sh"
-run_check 'Snapshot recovery provider behavior' \
-    "$REPO_ROOT/tests/test-maintenance-snapshot.sh"
-run_check 'Incoming Git candidate behavior' \
-    "$REPO_ROOT/tests/test-maintenance-git.sh"
-run_check 'Postflight health evidence behavior' \
-    "$REPO_ROOT/tests/test-maintenance-postflight.sh"
-run_check 'Maintenance preflight behavior' \
-    "$REPO_ROOT/tests/test-maintenance-preflight.sh"
-run_check 'Transactional dotfiles maintenance behavior' \
-    "$REPO_ROOT/tests/test-maintenance-dotfiles.sh"
-run_check 'Transactional system maintenance behavior' \
-    "$REPO_ROOT/tests/test-maintenance-system.sh"
-run_check 'Maintenance status and recovery CLI behavior' \
-    "$REPO_ROOT/tests/test-maintenance-cli.sh"
+if (( ! PARALLEL )); then
+    maintenance_checks
+fi
 run_check 'Stateful all-float runtime action' lua "$REPO_ROOT/tests/test-runtime-actions.lua"
 run_check 'Zsh module loader behavior' "$REPO_ROOT/tests/test-zsh-loader.sh"
 if command -v fish >/dev/null 2>&1; then
@@ -223,23 +272,9 @@ run_check 'Waybar theme behavior' "$REPO_ROOT/tests/test-waybar-themes.sh"
 run_check 'Waybar desktop actions' "$REPO_ROOT/tests/test-waybar-actions.sh"
 run_check 'Walker service behavior' "$REPO_ROOT/tests/test-walker-launch.sh"
 run_check 'Wallpaper effect behavior' "$REPO_ROOT/tests/test-wallpaper-effect.sh"
-run_check 'Wallpaper selection pipeline' python3 "$REPO_ROOT/tests/test-wallpaper-pipeline.py"
-if ! python3 -c '
-import gi
-
-gi.require_version("Gtk", "4.0")
-gi.require_version("Gdk", "4.0")
-gi.require_version("GdkPixbuf", "2.0")
-from gi.repository import Gdk, GdkPixbuf, Gio, GLib, GObject, Gtk
-' >/dev/null 2>&1; then
-    skip 'Visual wallpaper picker requires PyGObject, GTK 4, and GdkPixbuf'
-elif ! command -v xvfb-run >/dev/null 2>&1 || ! command -v Xvfb >/dev/null 2>&1 || \
-    ! command -v xauth >/dev/null 2>&1; then
-    skip 'Visual wallpaper picker requires xvfb-run, Xvfb, and xauth'
-else
-    run_check 'Visual wallpaper picker' python3 "$REPO_ROOT/tests/test-visual-wallpaper-picker.py"
+if (( ! PARALLEL )); then
+    wallpaper_checks
 fi
-run_check 'Wallpaper setting reader behavior' "$REPO_ROOT/tests/test-wallpaper-settings.sh"
 
 if [[ $QUICK -eq 0 ]]; then
     if command -v Hyprland >/dev/null 2>&1; then
@@ -249,6 +284,19 @@ if [[ $QUICK -eq 0 ]]; then
     else
         skip 'Hyprland is unavailable'
     fi
+fi
+
+if (( PARALLEL )); then
+    for group in "${!workers[@]}"; do
+        if wait "${workers[$group]}" && read -r failed skipped < "$worker_dir/$group.counts"; then
+            failures=$((failures + failed))
+            skips=$((skips + skipped))
+        else
+            warn "FAIL: $group did not complete"
+            failures=$((failures + 1))
+        fi
+        cat -- "$worker_dir/$group.log"
+    done
 fi
 
 if [[ $failures -gt 0 ]]; then
