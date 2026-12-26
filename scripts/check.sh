@@ -56,6 +56,22 @@ run_check() {
     fi
 }
 
+dotfiles_checks() {
+    run_check 'Transactional dotfiles maintenance behavior' \
+        "$REPO_ROOT/tests/test-maintenance-dotfiles.sh"
+}
+
+pipeline_checks() {
+    run_check 'Wallpaper selection pipeline' python3 "$REPO_ROOT/tests/test-wallpaper-pipeline.py"
+}
+
+# Pair the longest maintenance test with the non-graphical wallpaper suite.
+# Sequential runs keep both tests in their original groups.
+dotfiles_and_pipeline_checks() {
+    dotfiles_checks
+    pipeline_checks
+}
+
 maintenance_checks() {
     run_check 'Atomic maintenance transaction behavior' \
         "$REPO_ROOT/tests/test-maintenance-transaction.sh"
@@ -69,8 +85,9 @@ maintenance_checks() {
         "$REPO_ROOT/tests/test-maintenance-postflight.sh"
     run_check 'Maintenance preflight behavior' \
         "$REPO_ROOT/tests/test-maintenance-preflight.sh"
-    run_check 'Transactional dotfiles maintenance behavior' \
-        "$REPO_ROOT/tests/test-maintenance-dotfiles.sh"
+    if (( ! PARALLEL )); then
+        dotfiles_checks
+    fi
     run_check 'Transactional system maintenance behavior' \
         "$REPO_ROOT/tests/test-maintenance-system.sh"
     run_check 'Maintenance status and recovery CLI behavior' \
@@ -78,7 +95,9 @@ maintenance_checks() {
 }
 
 wallpaper_checks() {
-    run_check 'Wallpaper selection pipeline' python3 "$REPO_ROOT/tests/test-wallpaper-pipeline.py"
+    if (( ! PARALLEL )); then
+        pipeline_checks
+    fi
     if ! python3 -c '
 import gi
 
@@ -109,7 +128,7 @@ if (( PARALLEL )); then
     worker_dir=$(mktemp -d "${TMPDIR:-/tmp}/myhypr-check.XXXXXXXX")
     trap 'rm -rf -- "$worker_dir"' EXIT
     declare -A workers
-    for group in maintenance_checks wallpaper_checks; do
+    for group in maintenance_checks wallpaper_checks dotfiles_and_pipeline_checks; do
         run_worker "$group" > "$worker_dir/$group.log" 2>&1 &
         workers[$group]=$!
     done

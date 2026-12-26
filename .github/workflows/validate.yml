@@ -77,15 +77,30 @@ jobs:
           ./scripts/verify-update-tip.sh HEAD^ "$candidate"
           VERIFY_UPDATE
 
-      - name: Validate every configuration variant
+      - name: Validate every configuration variant and audit Git history
+        id: validation
         run: |
           validator_home=$(getent passwd myhypr-validator | cut -d: -f6)
           runuser --user myhypr-validator -- env HOME="$validator_home" \
-            ./scripts/check.sh --require-tools --parallel
+            bash -euo pipefail <<'VALIDATE'
+          ./scripts/audit.sh --history-only &
+          history_pid=$!
+          result=0
+          ./scripts/check.sh --require-tools --parallel || result=1
+          wait "$history_pid" || result=1
+          exit "$result"
+          VALIDATE
 
-      - name: Audit worktree and history
+      - name: Audit the final worktree
         if: ${{ !cancelled() && steps.prepare_validator.outcome == 'success' }}
+        env:
+          VALIDATION_OUTCOME: ${{ steps.validation.outcome }}
         run: |
+          # Fall back to the full audit if the parallel step was skipped or failed.
+          set -- --scan-only
+          if [ "$VALIDATION_OUTCOME" != success ]; then
+            set -- "$@" --history
+          fi
           validator_home=$(getent passwd myhypr-validator | cut -d: -f6)
           runuser --user myhypr-validator -- env HOME="$validator_home" \
-            ./scripts/audit.sh --history --scan-only
+            ./scripts/audit.sh "$@"

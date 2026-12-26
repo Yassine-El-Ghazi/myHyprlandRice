@@ -67,6 +67,17 @@ if [[ $case_name == all || $case_name == scan-only ]]; then
     PATH="$repo_scan/bin:/usr/bin:/bin" "$repo_scan/scripts/audit.sh" --history --scan-only \
         > "$TEST_ROOT/scan-only.log" 2>&1 || fail 'scan-only audit ran quick validation'
     rg -Fq 'Scanning unique reachable Git blobs' "$TEST_ROOT/scan-only.log" || fail 'scan-only audit skipped history'
+
+    # The parallel history scan must leave uncommitted files to the final scan.
+    touch "$repo_scan/.env"
+    PATH="$repo_scan/bin:/usr/bin:/bin" "$repo_scan/scripts/audit.sh" --history-only \
+        > "$TEST_ROOT/history-only.log" 2>&1 || fail 'history-only scan inspected the worktree'
+    if PATH="$repo_scan/bin:/usr/bin:/bin" "$repo_scan/scripts/audit.sh" --scan-only \
+        > "$TEST_ROOT/final.log" 2>&1; then
+        fail 'final scan missed a worktree finding'
+    fi
+    rg -Fq 'Sensitive filename must not be tracked: .env' "$TEST_ROOT/final.log" || \
+        fail 'final scan missed the uncommitted filename'
 fi
 
 if [[ $case_name == all || $case_name == scanner-errors ]]; then
@@ -249,20 +260,22 @@ if [[ $case_name == all || $case_name == history ]]; then
     git -C "$repo_history" add history-private.txt history-unsafe.sh
     git -C "$repo_history" -c user.name='Audit Fixture' \
         -c user.email='audit@example.invalid' commit -qm 'remove historical findings'
-    if PATH="$repo_history/bin:/usr/bin:/bin" \
-        "$repo_history/scripts/audit.sh" --history >"$TEST_ROOT/history.log" 2>&1; then
-        fail 'history-only privacy findings were missed'
-    fi
-    rg -Fq 'Machine-specific absolute home path exists in Git history: history-private.txt' \
-        "$TEST_ROOT/history.log" || fail 'history home-path category warning was missing'
-    rg -Fq 'Unsafe dotfiles pattern exists in Git history: history-unsafe.sh' \
-        "$TEST_ROOT/history.log" || fail 'history unsafe-pattern category warning was missing'
-    if rg -Fq "$private_value" "$TEST_ROOT/history.log"; then
-        fail 'history audit disclosed matched private content'
-    fi
-    if rg -Fq "$unsafe_value" "$TEST_ROOT/history.log"; then
-        fail 'history audit disclosed matched unsafe content'
-    fi
+    for mode in --history --history-only; do
+        if PATH="$repo_history/bin:/usr/bin:/bin" \
+            "$repo_history/scripts/audit.sh" "$mode" >"$TEST_ROOT/history.log" 2>&1; then
+            fail 'history-only privacy findings were missed'
+        fi
+        rg -Fq 'Machine-specific absolute home path exists in Git history: history-private.txt' \
+            "$TEST_ROOT/history.log" || fail 'history home-path category warning was missing'
+        rg -Fq 'Unsafe dotfiles pattern exists in Git history: history-unsafe.sh' \
+            "$TEST_ROOT/history.log" || fail 'history unsafe-pattern category warning was missing'
+        if rg -Fq "$private_value" "$TEST_ROOT/history.log"; then
+            fail 'history audit disclosed matched private content'
+        fi
+        if rg -Fq "$unsafe_value" "$TEST_ROOT/history.log"; then
+            fail 'history audit disclosed matched unsafe content'
+        fi
+    done
 
     # The same harmless blob must be checked under every historical name.
     repo_alias="$TEST_ROOT/history-alias"
