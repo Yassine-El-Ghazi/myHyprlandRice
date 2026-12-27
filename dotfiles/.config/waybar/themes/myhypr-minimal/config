@@ -16,7 +16,7 @@
         "escape": true,
         "return-type": "json",
         "exec": "~/.config/myhypr/scripts/updates.sh",
-        "interval": 300,
+        "interval": 1800,
         "signal": 1,
         "exec-on-event": true,
         "on-click": "~/.config/myhypr/bin/launch-app ~/.config/myhypr/settings/installupdates.sh",

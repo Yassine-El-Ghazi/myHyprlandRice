@@ -195,5 +195,5 @@ fi
 [[ -n $status_note ]] || status_note='Available updates at last check'
 ((repo_known)) || repo_updates='?'
 ((aur_known)) || aur_updates='?'
-tooltip="$status_note"$'\n'"Repository: $repo_updates"$'\n'"AUR: $aur_updates (installation is opt-in)"$'\n'"Flatpak user: $flatpak_user"$'\n'"Flatpak system: $flatpak_system"$'\n'"Checked: $(date '+%Y-%m-%d %H:%M:%S %Z')"$'\n''Left: repository + Flatpak updates; AUR requires --allow-aur'$'\n''Right: refresh now (automatic check every 5 minutes)'
+tooltip="$status_note"$'\n'"Repository: $repo_updates"$'\n'"AUR: $aur_updates (installation is opt-in)"$'\n'"Flatpak user: $flatpak_user"$'\n'"Flatpak system: $flatpak_system"$'\n'"Checked: $(date '+%Y-%m-%d %H:%M:%S %Z')"$'\n''Left: repository + Flatpak updates; AUR requires --allow-aur'$'\n''Right: refresh now (automatic check every 30 minutes)'
 json_status "$display" "$css_class" "$tooltip"
