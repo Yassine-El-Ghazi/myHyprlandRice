@@ -38,36 +38,37 @@ check_deps() {
 
 check_deps
 
-if command -v pacman >/dev/null 2>&1; then
-    mapfile -t ocr_languages < <(
-        pacman -Qq | awk -F- '/^tesseract-(ocr|data|langpack)-/ {print $NF}' | sort -u
-    )
-elif command -v dnf >/dev/null 2>&1; then
-    mapfile -t ocr_languages < <(
-        dnf list --installed | awk -F- '/tesseract-(ocr|data|langpack)-/ {print $NF}' | sort -u
-    )
-elif command -v zypper >/dev/null 2>&1; then
-    mapfile -t ocr_languages < <(
-        zypper se -i | awk -F- '/tesseract-(ocr|data|langpack)-/ {print $NF}' | sort -u
-    )
-else
-    ocr_languages=()
-fi
+# Tesseract 4 and 5 print a counted list, optionally naming the data directory.
+# Only allow individual model names and the script/ namespace.
+languages=$(
+    tesseract --list-langs 2>/dev/null | LC_ALL=C awk '
+        { gsub(/^[[:space:]]+|[[:space:]]+$/, "") }
+        /^List of available languages( in .*)? \([0-9]+\):$/ {
+            remaining = substr($NF, 2) + 0
+            next
+        }
+        remaining > 0 && /^(script\/)?[A-Za-z0-9_][A-Za-z0-9_.-]*$/ {
+            remaining--
+            if ($0 != "osd") print
+        }
+    ' | LC_ALL=C sort -u
+) || die 'Failed to list Tesseract languages'
+[[ -n $languages ]] || die 'No usable Tesseract recognition models found'
 
 rofi_cmd() {
     rofi -dmenu -replace -config "$HOME/.config/rofi/config-ocr-lang.rasi" \
         -i -no-show-icons -l 3 -width 30 -p 'Select the OCR language'
 }
 
-OCR_LANGUAGE=eng
-if ((${#ocr_languages[@]} == 1)); then
-    OCR_LANGUAGE=${ocr_languages[0]}
-elif ((${#ocr_languages[@]} > 1)); then
-    OCR_LANGUAGE=$(printf '%s\n' "${ocr_languages[@]}" | rofi_cmd) || exit 0
+OCR_LANGUAGE=$languages
+if [[ $languages == *$'\n'* ]]; then
+    OCR_LANGUAGE=$(rofi_cmd <<< "$languages") || exit 0
     [[ -n $OCR_LANGUAGE ]] || exit 0
+    if [[ $OCR_LANGUAGE == *$'\n'* ]] || ! grep -Fxq -- "$OCR_LANGUAGE" <<< "$languages"; then
+        die 'Invalid OCR language selected'
+    fi
     sleep 0.5
 fi
-[[ $OCR_LANGUAGE =~ ^[A-Za-z0-9_+.-]+$ ]] || die 'Invalid OCR language selected'
 
 hyprpicker -r -z &
 PICKER_PID=$!
