@@ -67,10 +67,14 @@ sys.exit(1) if os.environ.get('CANCEL') else print('0,0 10x10')
         self.tool("hyprpicker", "import time\ntime.sleep(30)\n")
         self.tool("notify-send", "pass\n")
         self.tool("hyprctl", "print('{\"at\":[0,0],\"size\":[10,10]}')\n")
-        self.tool("pacman", "print('tesseract-data-eng')\n")
+        self.tool("pacman", "raise SystemExit(1)\n")
         self.tool("rofi", "import sys\nsys.stdin.read()\n")
         self.tool("magick", "import sys\nsys.stdout.write(sys.stdin.read())\n")
         self.tool("tesseract", """import os, sys, time
+if sys.argv[1:] == ['--list-langs']:
+    print('List of available languages (1):')
+    print('eng')
+    sys.exit(0)
 sys.stdin.read()
 if os.environ.get('OCR_WAIT'):
     open(os.environ['RECORD'] + '.ready', 'w').close()
