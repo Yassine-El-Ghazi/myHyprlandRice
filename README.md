@@ -401,11 +401,14 @@ administrator authentication uses `pkexec`. AUR builds execute third-party code:
 after reviewing the recipes, opt in with `./scripts/update-system.sh --allow-aur`
 from this repository. Builds run as your user, not root.
 
-Waybar checks repository, AUR, and user/system Flatpak updates every five minutes.
-Right-click the update count to refresh immediately; the tooltip shows each
-source and when the check completed. A completed update triggers another full
-check, so skipped AUR updates stay visible. `?` means status is unknown or cached;
-`N+` means the displayed count is incomplete, not a verified current total.
+Waybar checks repository, AUR, and user/system Flatpak updates every 30 minutes.
+Right-click the update count to refresh immediately. The tooltip shows each
+source and when the check completed. Once an upgrade starts, the updater
+requests a fresh check on exit, even if the upgrade fails. Help, invalid
+arguments, and a missing `pacman` or `pkexec` leave the current status untouched.
+
+Skipped AUR updates stay visible. `?` means status is unknown or cached.
+`N+` means the displayed count is incomplete.
 Only a successful fresh check of all applicable sources can show a green zero.
 Counts reflect the configured mirrors/remotes at check time, not releases that
 appear afterward. They exclude new AUR VCS commits without a package-version

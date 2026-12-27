@@ -88,11 +88,11 @@ export MYHYPR_TEST_CHECKUPDATES_DB_LOCK="$TEST_ROOT/checkupdates-db.lck"
 mkdir -p "$TEST_ROOT/runtime"
 export XDG_RUNTIME_DIR="$TEST_ROOT/runtime"
 : > "$TEST_ROOT/runtime/myhypr-update-status.json"
-printf '%s\n' '{"text":"3","alt":"3","tooltip":"Verified after update","class":"yellow"}' \
+printf '%s\n' '{"text":"0","alt":"0","tooltip":"Verified after update","class":"green"}' \
     > "$TEST_ROOT/runtime/myhypr-update-status.json"
 update_json=$(PATH="$TEST_ROOT/bin:/usr/bin:/bin" UPDATE_COUNT_TEST_MODE=failure \
     "$UPDATES_SCRIPT")
-jq -e '.text == "?" and (.tooltip | contains("Incomplete/cached"))' \
+jq -e '.text == "?" and .class == "yellow" and (.tooltip | contains("Incomplete/cached"))' \
     <<< "$update_json" >/dev/null || fail 'stale marker overrode a fresh check'
 
 : > "$MYHYPR_TEST_PACMAN_DB_LOCK"
@@ -108,6 +108,8 @@ jq -e '.text == "2" and (.tooltip | contains("Repository: 2")) and (.tooltip | c
     <<< "$update_json" >/dev/null || fail 'available updates were not counted'
 jq -e '.class == "yellow"' <<< "$update_json" >/dev/null || \
     fail 'available updates did not use the warning color'
+jq -e '.tooltip | contains("Right: refresh now (automatic check every 30 minutes)")' \
+    <<< "$update_json" >/dev/null || fail 'manual or scheduled refresh hint changed'
 update_json=$(PATH="$TEST_ROOT/bin:/usr/bin:/bin" UPDATE_COUNT_TEST_MODE=none \
     "$UPDATES_SCRIPT")
 jq -e '.text == "0" and .class == "green" and (.tooltip | contains("Available updates at last check"))' \

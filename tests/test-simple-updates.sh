@@ -11,7 +11,7 @@ cleanup() {
 trap cleanup EXIT
 runtime_root="$TEST_ROOT/runtime"
 mkdir -p "$TEST_ROOT/bin" "$runtime_root"
-ln -s /usr/bin/bash "$TEST_ROOT/bin/bash"
+ln -s /usr/bin/{bash,rm} "$TEST_ROOT/bin/"
 export UPDATE_TEST_LOG="$TEST_ROOT/log"
 export MYHYPR_TEST_PACMAN_DB_LOCK="$TEST_ROOT/pacman-db.lck"
 export MYHYPR_TEST_CHECKUPDATES_DB_LOCK="$TEST_ROOT/checkupdates-db.lck"
@@ -23,7 +23,7 @@ printf '%s\n' '#!/usr/bin/env bash' \
     'printf "helper" >> "$UPDATE_TEST_LOG"' \
     'printf " <%s>" "$@" >> "$UPDATE_TEST_LOG"' \
     'printf "\\n" >> "$UPDATE_TEST_LOG"' \
-    'exit "${UPDATE_TEST_FAIL:-0}"' > "$TEST_ROOT/bin/paru"
+    'exit "${UPDATE_TEST_AUR_FAIL:-0}"' > "$TEST_ROOT/bin/paru"
 printf '%s\n' '#!/usr/bin/env bash' \
     'printf "flatpak <%s>\\n" "$*" >> "$UPDATE_TEST_LOG"' \
     'if [[ $2 == remotes ]]; then printf "flathub\\n"; fi' \
@@ -46,39 +46,67 @@ sed \
     "$REPO_ROOT/scripts/update-system.sh" > "$UPDATE_SCRIPT"
 chmod +x "$UPDATE_SCRIPT"
 
-printf '%s\n' '{"text":"0","class":"green"}' > "$runtime_root/myhypr-update-status.json"
-PATH="$TEST_ROOT/bin:/usr/bin:/bin" XDG_RUNTIME_DIR="$runtime_root" \
-    "$UPDATE_SCRIPT"
+marker="$runtime_root/myhypr-update-status.json"
+run_update() {
+    local expected=$1 refresh=$2 status=0
+    shift 2
+    : > "$UPDATE_TEST_LOG"
+    printf '%s\n' '{"text":"3","class":"yellow"}' > "$marker"
+    PATH="$TEST_ROOT/bin" XDG_RUNTIME_DIR="$runtime_root" \
+        "$UPDATE_SCRIPT" "$@" > "$TEST_ROOT/output" 2>&1 || status=$?
+    [[ $status -eq $expected ]] || {
+        printf 'Expected updater exit %d, got %d.\n' "$expected" "$status" >&2
+        exit 1
+    }
+    if [[ $refresh == no ]]; then
+        [[ ! -s $UPDATE_TEST_LOG && -f $marker && $(<"$marker") == '{"text":"3","class":"yellow"}' ]] || {
+            printf 'Early exit ran a command or changed the status marker.\n' >&2
+            exit 1
+        }
+    else
+        [[ ! -e $marker && $(rg '^signal ' "$UPDATE_TEST_LOG") == "signal <-u $UID -x -RTMIN+1 waybar>" ]] || {
+            printf 'Expected marker cleanup and exactly one Waybar refresh.\n' >&2
+            exit 1
+        }
+    fi
+}
+
+for option in -h --help; do
+    run_update 0 no "$option"
+    rg -q '^Usage:' "$TEST_ROOT/output"
+done
+run_update 2 no --unknown
+rg -q '^Usage:' "$TEST_ROOT/output"
+chmod -x "$TEST_ROOT/bin/pacman"
+run_update 1 no
+rg -Fq 'requires an Arch-based system' "$TEST_ROOT/output"
+chmod +x "$TEST_ROOT/bin/pacman"
+chmod -x "$TEST_ROOT/bin/pkexec"
+run_update 1 no
+rg -Fq 'pkexec is required' "$TEST_ROOT/output"
+chmod +x "$TEST_ROOT/bin/pkexec"
+
+run_update 0 yes
 rg -Fxq "pkexec <$TEST_ROOT/bin/pacman -Syu>" "$UPDATE_TEST_LOG"
 if rg -q '^helper ' "$UPDATE_TEST_LOG"; then
     printf 'Routine update unexpectedly executed an AUR helper.\n' >&2; exit 1
 fi
 rg -Fxq 'flatpak <--user update>' "$UPDATE_TEST_LOG"
 rg -Fxq 'flatpak <--system update>' "$UPDATE_TEST_LOG"
-rg -Fxq "signal <-u $UID -x -RTMIN+1 waybar>" "$UPDATE_TEST_LOG"
-[[ ! -e $runtime_root/myhypr-update-status.json ]] || {
-    printf 'Successful update must request a fresh check, not force a zero.\n' >&2
-    exit 1
-}
 
-: > "$UPDATE_TEST_LOG"
-if PATH="$TEST_ROOT/bin:/usr/bin:/bin" XDG_RUNTIME_DIR="$runtime_root" \
-    UPDATE_TEST_FAIL=42 "$UPDATE_SCRIPT"; then
-    printf 'Package-manager failure was hidden.\n' >&2; exit 1
-else
-    [[ $? -eq 42 ]]
-fi
-[[ ! -e $runtime_root/myhypr-update-status.json ]] || {
-    printf 'Failed update retained a successful status marker.\n' >&2; exit 1;
-}
-rg -Fxq "signal <-u $UID -x -RTMIN+1 waybar>" "$UPDATE_TEST_LOG"
+UPDATE_TEST_FAIL=42 run_update 42 yes
+rg -Fxq "pkexec <$TEST_ROOT/bin/pacman -Syu>" "$UPDATE_TEST_LOG"
 if rg -q flatpak "$UPDATE_TEST_LOG"; then
     printf 'Flatpak ran after the Arch upgrade failed.\n' >&2; exit 1
 fi
 
-: > "$UPDATE_TEST_LOG"
-PATH="$TEST_ROOT/bin:/usr/bin:/bin" XDG_RUNTIME_DIR="$runtime_root" \
-    "$UPDATE_SCRIPT" --allow-aur
+UPDATE_TEST_AUR_FAIL=43 run_update 43 yes --allow-aur
+rg -q '^helper ' "$UPDATE_TEST_LOG"
+if rg -q flatpak "$UPDATE_TEST_LOG"; then
+    printf 'Flatpak ran after the AUR upgrade failed.\n' >&2; exit 1
+fi
+
+run_update 0 yes --allow-aur
 rg -Fxq 'helper <--sudo>' "$UPDATE_TEST_LOG" >/dev/null 2>&1 && {
     printf 'AUR helper command lost its absolute pkexec path.\n' >&2; exit 1;
 }

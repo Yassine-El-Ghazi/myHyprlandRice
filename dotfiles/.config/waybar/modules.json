@@ -102,7 +102,7 @@
     "escape": true,
     "return-type": "json",
     "exec": "~/.config/myhypr/scripts/updates.sh",
-    "interval": 300,
+    "interval": 1800,
     "signal": 1,
     "exec-on-event": true,
     "on-click-right": "true",
@@ -335,7 +335,7 @@
   },
   // Battery
   "battery": {
-    "interval": 1,
+    "interval": 15,
     "states": {
       // "good": 95,
       "warning": 30,

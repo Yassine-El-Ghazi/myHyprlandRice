@@ -157,17 +157,19 @@ rm -f -- "$CONFIG_ROOT/myhypr/settings/waybar_appmenu.sh"
 printf '%s\n' \
     '{' \
     '  "include": ["custom-modules.json"],' \
+    '  "battery": {"interval": 45},' \
+    '  "custom/updates": {"interval": 900},' \
     '  "modules-left": []' \
     '}' > "$TEST_ROOT/runtime/custom-include.json"
 python3 "$CONFIG_ROOT/waybar/generate-config.py" \
     "$TEST_ROOT/runtime/custom-include.json" "$CONFIG_ROOT/myhypr/settings" \
     "$TEST_ROOT/runtime/custom-include-generated.json"
-jq -e '.include == [
+jq -e '.battery.interval == 45 and .["custom/updates"].interval == 900 and .include == [
     "custom-modules.json",
     "~/.config/myhypr/settings/waybar-quicklinks.json",
     "~/.config/waybar/modules.json"
 ]' "$TEST_ROOT/runtime/custom-include-generated.json" >/dev/null || \
-    fail 'fallback includes overrode the custom include order'
+    fail 'generator changed custom intervals or include order'
 
 # JSONC cleanup must never alter comma/bracket sequences inside quoted text.
 cat > "$TEST_ROOT/runtime/string-safe.jsonc" <<'EOF'
@@ -186,7 +188,8 @@ jq -e '
     .escaped == "keep \\\"quote\\\", } literally"
 ' "$TEST_ROOT/runtime/string-safe.json" >/dev/null || \
     fail 'Waybar JSONC preprocessing changed quoted text'
-python3 - "$REPO_ROOT/scripts/validate-jsonc.py" <<'PY'
+python3 - "$REPO_ROOT/scripts/validate-jsonc.py" "$REPO_ROOT/dotfiles/.config/waybar/modules.json" \
+    > "$TEST_ROOT/runtime/modules.json" <<'PY'
 import importlib.util
 import pathlib
 import sys
@@ -200,6 +203,9 @@ source = '{"value": "keep, ] and , } literally",}'
 expected = '{"value": "keep, ] and , } literally"}'
 if module.strip_trailing_commas(source) != expected:
     raise SystemExit("shared JSONC validator changed quoted text")
+
+modules = pathlib.Path(sys.argv[2]).read_text(encoding="utf-8")
+print(module.strip_trailing_commas(module.strip_comments(modules)))
 PY
 
 # Every shipped theme must be valid generator input.
@@ -213,6 +219,20 @@ for shipped_config in "$CONFIG_ROOT/waybar/themes"/*/config; do
         (.include | index("~/.config/waybar/modules.json") != null)
     ' "$TEST_ROOT/runtime/all-themes.json" >/dev/null || \
         fail "theme omitted switchable module definitions: $shipped_config"
+    # Waybar fills missing keys from includes, preserving theme overrides.
+    jq -se '
+        .[0] * .[1] |
+        .battery.interval == 15 and
+        (.["custom/updates"] |
+            .interval == 1800 and .signal == 1 and .["exec-on-event"] == true and
+            .exec == "~/.config/myhypr/scripts/updates.sh" and .["on-click-right"] == "true")
+    ' "$TEST_ROOT/runtime/modules.json" "$TEST_ROOT/runtime/all-themes.json" >/dev/null || \
+        fail "unexpected polling or refresh settings in ${shipped_config#*themes/}"
+    if [[ $shipped_config == "$minimal_config" ]]; then
+        jq -e '.["custom/updates"]["on-click-middle"] ==
+            "~/.config/myhypr/bin/launch-app ~/.config/myhypr/settings/software.sh"
+        ' "$TEST_ROOT/runtime/all-themes.json" >/dev/null || fail 'minimal software action changed'
+    fi
 done
 
 # Invalid runtime state must be replaced with the known-good local default.

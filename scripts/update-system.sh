@@ -22,7 +22,6 @@ refresh_waybar_status() {
     pkill -u "$UID" -x -RTMIN+1 waybar >/dev/null 2>&1 || true
     exit "$update_status"
 }
-trap refresh_waybar_status EXIT
 
 # The everyday updater uses package managers directly. Snapshot policy and
 # dotfiles transactions are separate, optional maintenance operations.
@@ -52,6 +51,7 @@ done
 }
 
 # Official repository packages are signed and are the safe routine default.
+trap refresh_waybar_status EXIT
 "$PKEXEC_BIN" "$PACMAN_BIN" -Syu
 
 # AUR recipes execute maintainer-controlled build code as the user. Keep this
