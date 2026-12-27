@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import random
+import re
 import shutil
 import stat
 import subprocess
@@ -18,6 +19,30 @@ import traceback
 
 class WallpaperError(Exception):
     pass
+
+
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tiff", ".avif"}
+
+
+def unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("Duplicate wallpaper state field")
+    return fields
+
+
+def private_file(metadata):
+    return (stat.S_ISREG(metadata.st_mode) and metadata.st_uid == os.getuid()
+            and metadata.st_nlink == 1 and stat.S_IMODE(metadata.st_mode) == 0o600)
+
+
+@contextlib.contextmanager
+def cache_file(path, directory=None):
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    with os.fdopen(descriptor, "rb") as stream:
+        if not private_file(os.fstat(descriptor)):
+            raise WallpaperError("Invalid wallpaper cache file")
+        yield stream
 
 
 def failure_reason(error):
@@ -46,6 +71,7 @@ class Wallpaper:
         self.config = self.home / ".config"
         self.scripts = Path(__file__).resolve().parent
         self.cache = self.home / ".cache/myhypr"
+        self.lock_file = self.cache / "wallpaper-pipeline.lock"
         self.state_file = self.cache / "current_wallpaper"
         self.generated = self.cache / "wallpaper-generated"
         self.settings = self.config / "myhypr/settings"
@@ -60,24 +86,34 @@ class Wallpaper:
             raise WallpaperError(f"{action} failed ({failure_reason(error)})") from error
 
     @contextlib.contextmanager
-    def locked(self):
-        self.cache.mkdir(parents=True, exist_ok=True, mode=0o700)
+    def locked(self, *, create=True):
+        if create:
+            self.cache.mkdir(parents=True, exist_ok=True, mode=0o700)
         metadata = self.cache.lstat()
         if not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != os.getuid() or metadata.st_mode & 0o022:
             raise WallpaperError("Wallpaper cache must be a private, user-owned directory")
-        descriptor = os.open(self.cache / "wallpaper-pipeline.lock",
-                             os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        flags = os.O_CREAT | os.O_RDWR if create else os.O_RDONLY | os.O_NONBLOCK
+        descriptor = os.open(self.lock_file, flags | os.O_NOFOLLOW, 0o600)
         with os.fdopen(descriptor, "rb") as lock:
             metadata = os.fstat(lock.fileno())
-            if not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != os.getuid() or metadata.st_mode & 0o022:
+            if (not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != os.getuid()
+                    or metadata.st_nlink != 1 or metadata.st_mode & 0o022):
                 raise WallpaperError("Invalid wallpaper lock")
             fcntl.flock(lock, fcntl.LOCK_EX)
+            if not create and not os.path.samestat(metadata, self.lock_file.lstat()):
+                raise WallpaperError("Wallpaper lock changed")
             self.lock_descriptor = lock.fileno()
             yield
 
-    def read_state(self):
+    def read_state(self, *, strict=False):
         try:
-            data = json.loads(self.state_file.read_bytes())
+            if strict:
+                with cache_file(self.state_file) as stream:
+                    if os.fstat(stream.fileno()).st_size > 65536:
+                        raise WallpaperError("Oversized wallpaper state")
+                    data = json.load(stream, object_pairs_hook=unique_fields)
+            else:
+                data = json.loads(self.state_file.read_bytes())
         except FileNotFoundError:
             return None
         except (ValueError, UnicodeError, RecursionError) as error:
@@ -91,6 +127,73 @@ class Wallpaper:
                 raise WallpaperError("Invalid wallpaper state path")
             os.fsencode(data[field])
         return data
+
+    def clean_cache(self, dry_run):
+        # A preview must not create even a cache directory or lock file.
+        try:
+            for path in (self.cache.parent, self.cache, self.generated):
+                metadata = path.lstat()
+                if (not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != os.getuid()
+                        or metadata.st_mode & 0o022):
+                    raise WallpaperError("Unsafe wallpaper cache directory")
+        except FileNotFoundError:
+            return 0
+
+        if not os.path.lexists(self.lock_file) and not any(self.generated.iterdir()):
+            return 0
+
+        with self.locked(create=False):
+            state = self.read_state(strict=True)
+            if not state:
+                raise WallpaperError("No committed wallpaper state")
+            applied = Path(state["applied"])
+            original = Path(state["original"])
+            if (str(self.generated / applied.name) != state["applied"]
+                    or state["effect"] not in self.effects()
+                    or (state["effect"] != "off" and applied.suffix != ".png")):
+                raise WallpaperError("Invalid committed wallpaper snapshot")
+            # A link could make a different cache entry the original.
+            try:
+                for part in (*reversed(original.parents), original):
+                    mode = part.lstat().st_mode
+                    if stat.S_ISLNK(mode) or (part == original and not stat.S_ISREG(mode)):
+                        raise WallpaperError("Cannot verify wallpaper source")
+            except FileNotFoundError:
+                pass
+
+            directory = os.open(self.generated, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                if not os.path.samestat(metadata, os.fstat(directory)):
+                    raise WallpaperError("Wallpaper cache directory changed")
+                candidates = self.cache_candidates(directory, original, applied, state["effect"])
+                if not dry_run:
+                    for name in candidates:
+                        os.unlink(name, dir_fd=directory)
+                return len(candidates)
+            finally:
+                os.close(directory)
+
+    def cache_candidates(self, directory, original, applied, effect):
+        def managed(name):
+            path = Path(name)
+            if path.suffix not in IMAGE_EXTENSIONS or not re.fullmatch("[0-9a-f]{64}", path.stem):
+                return False
+            metadata = os.lstat(name, dir_fd=directory)
+            return private_file(metadata) and metadata.st_size > 0
+
+        def source_snapshot(name):
+            # Off snapshots contain the source bytes, so their cache key can
+            # still identify a recovery copy after the original disappears.
+            digest = hashlib.sha256(os.fsencode(original))
+            with cache_file(name, directory) as stream:
+                hashlib.file_digest(stream, lambda: digest)
+            digest.update(b"off")
+            return digest.hexdigest() == Path(name).stem
+
+        if not managed(applied.name) or (effect == "off" and not source_snapshot(applied.name)):
+            raise WallpaperError("Cannot verify committed wallpaper snapshot")
+        return [name for name in os.listdir(directory)
+                if name not in (applied.name, original.name) and managed(name) and not source_snapshot(name)]
 
     def prepare_state(self, data):
         descriptor, name = tempfile.mkstemp(prefix=".wallpaper-state-", dir=self.cache)
@@ -171,7 +274,7 @@ class Wallpaper:
                     break
             if header.startswith(b"RIFF") and header[8:12] == b"WEBP":
                 extension = ".webp"
-            if extension not in {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tiff", ".avif"}:
+            if extension not in IMAGE_EXTENSIONS:
                 extension = ".png"
             destination = self.generated / (digest.hexdigest() + (extension if effect == "off" else ".png"))
             prepared = source
@@ -380,7 +483,32 @@ class Wallpaper:
             raise WallpaperError("Wallpaper picker returned an invalid selection") from error
 
 
+def cache_main():
+    parser = WallpaperParser(prog="wallpaper-cache.sh", allow_abbrev=False)
+    parser.add_argument("--dry-run", action="store_true", help="count removable snapshots without deleting them")
+    args = parser.parse_args(sys.argv[2:])
+    try:
+        count = Wallpaper().clean_cache(args.dry_run)
+    except KeyboardInterrupt:
+        print("Wallpaper cache cleanup interrupted.", file=sys.stderr)
+        return 130
+    except (WallpaperError, OSError, ValueError, subprocess.SubprocessError) as error:
+        message = str(error) if isinstance(error, WallpaperError) else failure_reason(error)
+        print(f"Wallpaper cache cleanup failed ({message}).", file=sys.stderr)
+        return 1
+    action = "Would remove" if args.dry_run else "Removed"
+    summary = f"{action} {count} cached wallpaper{'s' if count != 1 else ''}."
+    print(summary)
+    if count and not args.dry_run:
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            subprocess.run(["notify-send", summary], timeout=5,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return 0
+
+
 def main():
+    if sys.argv[1:2] == ["--clean-cache"]:
+        return cache_main()
     parser = WallpaperParser(prog="wallpaper.sh", description="Apply one repository wallpaper across all outputs")
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--wallpaper")

@@ -33,7 +33,8 @@ class WallpaperPipelineTests(unittest.TestCase):
         self.scripts = self.home / ".config/hypr/scripts"
         self.scripts.mkdir(parents=True)
         for name in ("wallpaper.sh", "wallpaper.py", "waypaper.sh", "wallpaper-effects.sh",
-                     "wallpaper-effect.sh", "wallpaper-restore.sh", "wallpaper-automation.sh"):
+                     "wallpaper-effect.sh", "wallpaper-restore.sh", "wallpaper-automation.sh",
+                     "wallpaper-cache.sh"):
             (self.scripts / name).symlink_to(SCRIPTS / name)
         support = self.root / "support"
         support.mkdir()
@@ -466,6 +467,163 @@ sys.exit(0)
         self.successful("--restore", script="wallpaper-restore.sh")
         self.assertEqual(self.state(), before)
         self.assertEqual(self.active.read_bytes(), b"first:effect")
+
+    def cleanup_cache(self, *args):
+        result = self.command(*args, script="wallpaper-cache.sh")
+        self.assert_private_diagnostics(result)
+        self.assertLess(len(result.stdout + result.stderr), 512)
+        return result
+
+    def test_cleanup_empty_cache_creates_nothing(self):
+        for args in (("--dry-run",), ()):
+            result = self.cleanup_cache(*args)
+            self.assertEqual(result.returncode, 0)
+            self.assertIn(b"0", result.stdout)
+            self.assertFalse(self.cache.parent.exists())
+        directory = self.cache.parent / "wallpaper-generated"
+        directory.mkdir(parents=True)
+        self.assertEqual(self.cleanup_cache("--dry-run").returncode, 0)
+        self.assertEqual(list(self.cache.parent.iterdir()), [directory])
+
+    def test_cleanup_checks_unmodified_snapshot_before_pruning(self):
+        stale = Path(self.successful(self.other)["applied"])
+        applied = Path(self.successful(self.image, "--effect", "off")["applied"])
+        contents = applied.read_bytes()
+        self.image.unlink()
+        applied.write_bytes(b"altered")
+        self.assertNotEqual(self.cleanup_cache().returncode, 0)
+        self.assertTrue(stale.exists())
+        applied.write_bytes(contents)
+        self.assertEqual(self.cleanup_cache().returncode, 0)
+        self.assertFalse(stale.exists())
+        self.successful(script="wallpaper-restore.sh")
+        self.assertEqual(self.active.read_bytes(), contents)
+
+    def test_cleanup_preview_and_restore_without_original(self):
+        self.tool("notify-send", """
+import os, pathlib
+pathlib.Path(os.environ["TEST_ROOT"], "notified").touch()
+raise SystemExit(1)
+""")
+        notified = self.root / "notified"
+        stale = Path(self.successful(self.other)["applied"])
+        source = Path(self.successful(self.image, "--effect", "off")["applied"])
+        old_effect = Path(self.successful("--effect", "blackwhite")["applied"])
+        state = self.successful("--effect", "negate")
+        applied = Path(state["applied"])
+        self.image.unlink()
+        before = self.cache.read_bytes()
+        snapshots = {path: path.read_bytes() for path in applied.parent.iterdir()}
+        result = self.cleanup_cache("--dry-run")
+        self.assertEqual(result.returncode, 0)
+        self.assertIn(b"Would remove 2", result.stdout)
+        self.assertEqual({path: path.read_bytes() for path in applied.parent.iterdir()}, snapshots)
+        self.assertEqual(self.cache.read_bytes(), before)
+        self.assertFalse(notified.exists())
+
+        result = self.cleanup_cache()
+        self.assertEqual(result.returncode, 0)
+        self.assertIn(b"Removed 2", result.stdout)
+        self.assertTrue(notified.exists())
+        self.assertFalse(stale.exists())
+        self.assertFalse(old_effect.exists())
+        self.assertEqual(source.read_bytes(), b"first")
+        self.assertEqual(applied.read_bytes(), snapshots[applied])
+        self.assertEqual(self.cache.read_bytes(), before)
+        notified.unlink()
+        self.assertEqual(self.cleanup_cache().returncode, 0)
+        self.assertFalse(notified.exists())
+        self.active.unlink()
+        self.assertEqual(self.successful(script="wallpaper-restore.sh"), state)
+        self.assertEqual(self.active.read_bytes(), snapshots[applied])
+
+    def test_cleanup_preserves_cached_original_and_unknown_entries(self):
+        source = Path(self.successful(self.image)["applied"])
+        directory = source.parent
+        unrelated = directory / "private-name.png"
+        unrelated.write_bytes(b"unrelated")
+        nested = directory / ("a" * 64 + ".png")
+        nested.mkdir()
+        (nested / "keep").touch()
+        link = directory / ("b" * 64 + ".png")
+        link.symlink_to(self.other)
+        os.mkfifo(directory / ("c" * 64 + ".png"))
+        (directory / ("d" * 64 + ".png")).hardlink_to(self.other)
+        (directory / ("e" * 64 + ".tmp")).touch()
+        stale = Path(self.successful(self.other)["applied"])
+        self.successful(source)
+        expected = set(directory.iterdir()) - {stale}
+        self.assertEqual(self.cleanup_cache().returncode, 0)
+        self.assertEqual(set(directory.iterdir()), expected)
+        self.assertTrue(link.is_symlink())
+        self.assertTrue((nested / "keep").exists())
+        self.assertEqual(self.other.read_bytes(), b"second")
+        self.assertEqual(unrelated.read_bytes(), b"unrelated")
+        self.successful("--effect", "off")
+
+    def test_cleanup_requires_unambiguous_committed_state(self):
+        stale = Path(self.successful(self.other)["applied"])
+        state = self.successful(self.image)
+        applied = Path(state["applied"])
+        good = self.cache.read_bytes()
+        self.cache.unlink()
+        for content in (None, b"{", b"{}", b'{"version":1,' + good[1:],
+                        json.dumps(dict(state, effect="unknown")).encode(),
+                        json.dumps(dict(state, applied=str(self.other))).encode(),
+                        json.dumps(dict(state, applied=str(applied.parent / "unknown.png"))).encode()):
+            if content is not None:
+                self.cache.write_bytes(content)
+                self.cache.chmod(0o600)
+            for args in (("--dry-run",), ()):
+                self.assertNotEqual(self.cleanup_cache(*args).returncode, 0)
+                self.assertTrue(stale.exists() and applied.exists())
+        self.cache.write_bytes(good)
+        applied.unlink()
+        self.assertNotEqual(self.cleanup_cache().returncode, 0)
+        self.assertTrue(stale.exists())
+
+    def test_cleanup_rejects_unexpected_links_and_arguments(self):
+        stale = Path(self.successful(self.other)["applied"])
+        applied = Path(self.successful(self.image)["applied"])
+        self.assertNotEqual(self.cleanup_cache("--dry").returncode, 0)
+        self.assertNotEqual(self.cleanup_cache(str(self.other)).returncode, 0)
+        for path in (self.image, applied, self.cache, applied.parent, self.cache.parent, self.cache.parent.parent,
+                     self.cache.parent / "wallpaper-pipeline.lock"):
+            saved = self.root / "saved"
+            path.rename(saved)
+            path.symlink_to(saved)
+            try:
+                self.assertNotEqual(self.cleanup_cache().returncode, 0)
+                self.assertTrue(stale.exists() and applied.exists())
+            finally:
+                path.unlink()
+                saved.rename(path)
+
+    def test_cleanup_waits_for_application_and_reads_new_commit(self):
+        old = Path(self.successful(self.image)["applied"])
+        with subprocess.Popen([self.scripts / "wallpaper.sh", self.other], cwd=self.root,
+                              env={**self.env, "BLOCK_BACKEND": "1"},
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as selection:
+            try:
+                for _ in range(300):
+                    if (self.root / "blocked").exists():
+                        break
+                    time.sleep(0.01)
+                self.assertTrue((self.root / "blocked").exists())
+                with subprocess.Popen([self.scripts / "wallpaper-cache.sh"], cwd=self.root, env=self.env,
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as cleanup:
+                    try:
+                        with self.assertRaises(subprocess.TimeoutExpired):
+                            cleanup.wait(timeout=0.3)
+                        self.assertTrue(old.exists())
+                    finally:
+                        (self.root / "release").touch()
+                    self.assertEqual(selection.wait(timeout=10), 0)
+                    self.assertEqual(cleanup.wait(timeout=10), 0)
+            finally:
+                (self.root / "release").touch()
+        self.assertFalse(old.exists())
+        self.assertEqual(Path(self.state()["applied"]).read_bytes(), b"second:effect")
 
     def test_real_image_preparation_is_safe_without_a_desktop(self):
         real_magick = shutil.which("magick", path="/usr/bin:/bin")

@@ -129,8 +129,18 @@ Backend application and filesystem publication cannot form a hardware-atomic
 transaction: a crash between them, a failed rollback, or storage failure during
 the first application can require `--restore` to re-establish the last committed
 wallpaper (or bootstrap default). No prepared-but-uncommitted state is trusted.
-Retained snapshot/effect assets support rollback; automatic garbage collection
-is intentionally not part of this change.
+
+Cleanup is manual. From the updated repository root, run
+`dotfiles/.config/hypr/scripts/wallpaper-cache.sh --dry-run` to count removable
+snapshots without changing the cache. Older scripts ignore `--dry-run` and
+delete files immediately. Back up
+`current_wallpaper` and `wallpaper-generated` together before running the
+same command without `--dry-run`. Reverting the code cannot recover deleted files.
+
+Cleanup rechecks the selection under the application lock. It keeps the applied
+snapshot even if its source is gone, a source selected from the cache, and
+unmodified snapshots identifiable as copies of that source. It skips unknown
+entries and refuses to prune if it cannot verify the committed state.
 
 ## External Waypaper boundary
 
