@@ -1,18 +1,12 @@
-# Start Quickshell in configuration folder
-quickshell -p ~/.config/quickshell/shell.qml &
+# Quickshell panels
 
-# Toggle Settings App
+Hyprland starts Quickshell with `~/.config/quickshell/shell.qml` at login.
+Use IPC to show or hide a panel in the running instance.
+
+```sh
 qs ipc call settings toggle
-
-# Toggle Welcome App
 qs ipc call welcome toggle
+```
 
-2. Cross-App Launching
-
-In your Welcome App, you can make the "Dotfiles Settings" button actually trigger the Settings window via IPC rather than launching a whole new process. In your WelcomeWindow.qml button's onClicked:
-QML
-
-onClicked: {
-    // This tells the background daemon to show the other window
-    Quickshell.execDetached(["qs", "ipc", "call", "settings", "open"])
-}
+In Welcome, click **Dotfiles Settings** or choose **Settings → Dotfiles Settings**.
+Both controls run the first command, so clicking again hides the Settings window.
