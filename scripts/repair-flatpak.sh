@@ -30,6 +30,14 @@ while (($#)); do
     esac
 done
 
+# Even listing remotes can initialize a per-user Flatpak installation.
+if [[ $DRY_RUN -eq 1 ]]; then
+    command -v flatpak >/dev/null 2>&1 || info 'Flatpak is currently unavailable.'
+    info 'Deferred until apply if Flatpak is available: check user and system remotes, installed refs and GTK themes.'
+    info "Would remove '$LEGACY_REMOTE' only if unused and '$LEGACY_GTK_THEME' only if its replacement is installed."
+    exit 0
+fi
+
 if ! command -v flatpak >/dev/null 2>&1; then
     success 'Flatpak is not installed; no remote repair is needed.'
     exit 0

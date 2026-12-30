@@ -48,7 +48,13 @@ check_shadow() {
     local system_path=$3
     local local_version system_version
 
-    [[ -x $local_path && -x $system_path ]] || return 0
+    [[ -x $local_path ]] || return 0
+    # Version probes can execute arbitrary local programs and initialize caches.
+    if [[ $DRY_RUN -eq 1 ]]; then
+        warn "Deferred until apply: compare local $name with the packaged version before archiving."
+        return 0
+    fi
+    [[ -x $system_path ]] || return 0
     case $name in
         matugen)
             local_version=$(version_from "$local_path" --version || true)
@@ -127,7 +133,11 @@ for path in "${legacy_backups[@]}"; do
 done
 
 if ((${#stale_paths[@]} == 0)); then
-    success 'No stale user-local shadows or legacy backups found.'
+    if [[ $DRY_RUN -eq 1 ]]; then
+        info 'No local files selected for archival in this preview.'
+    else
+        success 'No stale user-local shadows or legacy backups found.'
+    fi
     exit 0
 fi
 
@@ -162,4 +172,6 @@ for index in "${!stale_paths[@]}"; do
     run mv -- "$source_path" "$destination"
 done
 
-success "Stale local files archived at $archive_root"
+if [[ $DRY_RUN -eq 0 ]]; then
+    success "Stale local files archived at $archive_root"
+fi

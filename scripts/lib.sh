@@ -65,6 +65,15 @@ require_command() {
     command -v "$1" >/dev/null 2>&1 || die "Required command not found: $1"
 }
 
+# A planned install can supply commands that the preview never executes.
+require_apply_command() {
+    if [[ ${DRY_RUN:-0} -eq 1 ]]; then
+        command -v "$1" >/dev/null 2>&1 || warn "Missing command required on apply: $1"
+    else
+        require_command "$1"
+    fi
+}
+
 resolve_qt6_qmllint() {
     local candidate resolved version
 
@@ -84,7 +93,7 @@ ensure_sudo_session() {
         return
     fi
 
-    require_command sudo
+    require_apply_command sudo
     if [[ ${DRY_RUN:-0} -eq 1 ]]; then
         print_command sudo -v
         return

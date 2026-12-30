@@ -81,5 +81,10 @@ while IFS= read -r -d '' source_path; do
     fi
     seeded=$((seeded + 1))
 done < <(find "$DEFAULT_ROOT" -type f -print0)
+wait "$!" || die 'Could not enumerate runtime defaults.'
 
-success "Runtime defaults seeded: $seeded created, $preserved preserved."
+if [[ $DRY_RUN -eq 1 ]]; then
+    info "Runtime defaults: would copy $seeded and preserve $preserved."
+else
+    success "Runtime defaults seeded: $seeded created, $preserved preserved."
+fi

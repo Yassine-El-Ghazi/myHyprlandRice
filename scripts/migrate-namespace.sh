@@ -165,6 +165,7 @@ if [[ -d $default_settings ]]; then
             *) copy_setting "$name" ;;
         esac
     done < <(find "$default_settings" -maxdepth 1 -type f -print0)
+    wait "$!" || die 'Could not enumerate migration defaults.'
 fi
 
 # Repair after copying too: a first migration may not have standalone settings
@@ -261,4 +262,6 @@ if [[ -e $legacy_welcome_marker ]]; then
     run mv -- "$legacy_welcome_marker" "$destination"
 fi
 
-success "Standalone namespace migration complete; legacy files archived at $archive_root"
+if [[ $DRY_RUN -eq 0 ]]; then
+    success "Standalone namespace migration complete; legacy files archived at $archive_root"
+fi

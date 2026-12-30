@@ -40,8 +40,8 @@ else
     success 'Required NetworkManager and Bluetooth services are active.'
 fi
 
-require_command elephant
-require_command walker
+require_apply_command elephant
+require_apply_command walker
 
 user_unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 tracked_user_unit_dir="$REPO_ROOT/dotfiles/.config/systemd/user"
@@ -52,6 +52,9 @@ for unit in "${managed_user_units[@]}"; do
     if [[ $DRY_RUN -eq 1 ]]; then
         [[ -f $tracked_user_unit_dir/$unit ]] || \
             die "Tracked user unit is missing: $tracked_user_unit_dir/$unit"
+        if [[ ${MYHYPR_LINK_PLANNED:-0} != 1 && ! -f $user_unit_dir/$unit ]]; then
+            warn "Apply requires a linked user unit: $user_unit_dir/$unit"
+        fi
     else
         [[ -f $user_unit_dir/$unit ]] || \
             die "User unit is not linked: $user_unit_dir/$unit (run scripts/link-dotfiles.sh first)"
@@ -78,25 +81,29 @@ for wants_dir in "${retired_wants_dirs[@]}"; do
 done
 
 if [[ -n ${WAYLAND_DISPLAY:-}${DISPLAY:-} ]]; then
-    info 'Starting the graphical-session user services'
+    info 'Graphical-session user service startup'
     run "$REPO_ROOT/dotfiles/.config/myhypr/scripts/start-session-services.sh"
     if [[ $DRY_RUN -eq 0 ]]; then
         for unit in "${user_units[@]}"; do
             systemctl --user is-active "$unit" >/dev/null 2>&1 || \
                 die "User service failed to start: $unit"
         done
-    fi
-    if [[ $DRY_RUN -eq 0 ]]; then
         systemctl --user is-active myhypr-session.target >/dev/null 2>&1 || \
             die 'MyHypr graphical-session target failed to start'
+        success 'Elephant and Walker user services are managed and running.'
     fi
-    success 'Elephant and Walker user services are managed and running.'
+elif [[ $DRY_RUN -eq 1 ]]; then
+    info 'Elephant and Walker would start at the next graphical session.'
 else
     success 'Elephant and Walker user services are installed for the next graphical session.'
 fi
 
 if command -v xdg-user-dirs-update >/dev/null 2>&1; then
     run xdg-user-dirs-update
+elif [[ $DRY_RUN -eq 1 ]]; then
+    info 'Would run xdg-user-dirs-update if available on apply.'
 fi
 
-success 'System integration is configured.'
+if [[ $DRY_RUN -eq 0 ]]; then
+    success 'System integration is configured.'
+fi

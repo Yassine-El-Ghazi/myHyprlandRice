@@ -48,6 +48,12 @@ cd myHyprlandRice
 ./bootstrap.sh --profile desktop --dry-run
 ```
 
+A successful dry run means the plan was generated. It can list missing
+commands such as Stow, Walker, and Elephant that must be available when
+their steps run. Stow simulation, local tool version checks, Flatpak
+inspection, and final diagnostics wait until apply. Even a Flatpak query
+can initialize user data.
+
 If the preview lists missing AUR packages, review their PKGBUILDs and
 related build files first. Make sure you have a trusted copy of `paru` or
 `yay` installed, then explicitly authorize the reviewed builds:
