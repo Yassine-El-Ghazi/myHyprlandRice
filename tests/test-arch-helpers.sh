@@ -60,6 +60,7 @@ printf '%s\n' \
     '[[ ${CHECKUPDATES_DB:-} == */myhypr-update-check.*/db ]] || exit 3' \
     'case ${UPDATE_COUNT_TEST_MODE:-none} in' \
     '  updates) printf "%s\n" package-one package-two; exit 0 ;;' \
+    '  large) seq 101; exit 0 ;;' \
     '  none) exit 2 ;;' \
     '  failure) exit 1 ;;' \
     '  timeout) sleep 2; exit 0 ;;' \
@@ -110,6 +111,10 @@ jq -e '.class == "yellow"' <<< "$update_json" >/dev/null || \
     fail 'available updates did not use the warning color'
 jq -e '.tooltip | contains("Right: refresh now (automatic check every 30 minutes)")' \
     <<< "$update_json" >/dev/null || fail 'manual or scheduled refresh hint changed'
+update_json=$(PATH="$TEST_ROOT/bin:/usr/bin:/bin" UPDATE_COUNT_TEST_MODE=large \
+    "$UPDATES_SCRIPT")
+jq -e '.text == "101" and .class == "red"' <<< "$update_json" >/dev/null || \
+    fail 'large update count lost its critical state'
 update_json=$(PATH="$TEST_ROOT/bin:/usr/bin:/bin" UPDATE_COUNT_TEST_MODE=none \
     "$UPDATES_SCRIPT")
 jq -e '.text == "0" and .class == "green" and (.tooltip | contains("Available updates at last check"))' \

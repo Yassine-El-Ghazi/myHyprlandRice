@@ -208,6 +208,14 @@ modules = pathlib.Path(sys.argv[2]).read_text(encoding="utf-8")
 print(module.strip_trailing_commas(module.strip_comments(modules)))
 PY
 
+# Keep the starter warning and both ends of the critical blink dark on light.
+starter="$CONFIG_ROOT/waybar/themes/starter/style.css"
+rg -iq '^@define-color textcolor2 #000000;' "$starter" || fail 'starter dark text changed'
+for selector in '#custom-updates.yellow' '#battery.critical:not(.charging)' '@keyframes blink'; do
+    sed -n "/^$selector {/,/^}/p" "$starter" | rg -q '^ +color: @textcolor2;' || \
+        fail "starter foreground changed for $selector"
+done
+
 # Every shipped theme must be valid generator input.
 for shipped_config in "$CONFIG_ROOT/waybar/themes"/*/config; do
     python3 "$CONFIG_ROOT/waybar/generate-config.py" "$shipped_config" \
@@ -228,6 +236,18 @@ for shipped_config in "$CONFIG_ROOT/waybar/themes"/*/config; do
             .exec == "~/.config/myhypr/scripts/updates.sh" and .["on-click-right"] == "true")
     ' "$TEST_ROOT/runtime/modules.json" "$TEST_ROOT/runtime/all-themes.json" >/dev/null || \
         fail "unexpected polling or refresh settings in ${shipped_config#*themes/}"
+    jq -se '
+        (.[0] * .[1])["custom/hypridle"] |
+        .format == "{icon}" and .["format-icons"].active == "" and
+        ([.["format-icons"]["active", "presentation", "notactive"]] |
+            all(type == "string" and length == 1) and (unique | length) == 3) and
+        .interval == 60 and .["exec-on-event"] == true and
+        .exec == "MYHYPR_WAYBAR_STATUS=1 ~/.config/hypr/scripts/hypridle.sh status" and
+        .["on-click"] == "~/.config/hypr/scripts/hypridle.sh toggle" and
+        .["on-click-right"] == "~/.config/myhypr/bin/launch-app ~/.config/hypr/scripts/power.sh lock" and
+        .["on-scroll-up"] == "true" and .["on-scroll-down"] == "true"
+    ' "$TEST_ROOT/runtime/modules.json" "$TEST_ROOT/runtime/all-themes.json" >/dev/null || \
+        fail "unexpected idle indicator or controls in ${shipped_config#*themes/}"
     if [[ $shipped_config == "$minimal_config" ]]; then
         jq -e '.["custom/updates"]["on-click-middle"] ==
             "~/.config/myhypr/bin/launch-app ~/.config/myhypr/settings/software.sh"

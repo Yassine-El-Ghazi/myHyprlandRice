@@ -13,6 +13,7 @@ import struct
 from pathlib import Path
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import tomllib
@@ -69,6 +70,38 @@ class IdleTests(unittest.TestCase):
         self.assertIn("timeout = 300", config)
         self.assertIn("on-timeout = loginctl lock-session", config)
         self.assertIn("before_sleep_cmd = loginctl lock-session", config)
+
+    def test_waybar_status_tracks_presentation_and_expiry(self):
+        def status(expected):
+            result, output = self.run_action("status")
+            self.assertEqual(result, 0)
+            data = json.loads(output)
+            self.assertEqual(data["class"], expected)
+            self.assertEqual(data["alt"], expected)
+            return data["tooltip"]
+
+        with patch.object(idle, "daemon_pids", return_value=[100]) as daemon, \
+                patch.object(idle.time, "monotonic", return_value=100) as clock:
+            self.assertIn("Locking enabled", status("active"))
+            self.run_action("toggle")
+            clock.return_value = 3699
+            tooltip = status("presentation")
+            self.assertIn("dimming and automatic sleep paused", tooltip)
+            self.assertIn("Locking remains enabled", tooltip)
+            daemon.return_value = []
+            self.assertIn("unavailable", status("notactive"))
+            daemon.return_value = [100]
+            clock.return_value = 3700
+            status("active")
+
+    def test_waybar_can_display_session_errors(self):
+        for env, code in (({}, 1), ({"MYHYPR_WAYBAR_STATUS": "1"}, 0)):
+            result = subprocess.run([sys.executable, idle.__file__, "status"], env=env,
+                                    capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, code)
+            data = json.loads(result.stdout)
+            self.assertEqual(data["class"], "notactive")
+            self.assertEqual(data["alt"], "notactive")
 
     def test_presentation_is_bounded_and_session_local(self):
         with patch.object(idle, "daemon_pids", return_value=[100]):

@@ -274,7 +274,7 @@ window#waybar.empty #window {
 
 #custom-updates.yellow {
     background-color: #ff9a3c;
-    color: #FFFFFF;
+    color: @textcolor2;
 }
 
 #custom-updates.red {
@@ -410,7 +410,7 @@ window#waybar.empty #window {
 
 #battery.critical:not(.charging) {
     background-color: #f53c3c;
-    color: @textcolor3;
+    color: @textcolor2;
     animation-name: blink;
     animation-duration: 0.5s;
     animation-timing-function: linear;
