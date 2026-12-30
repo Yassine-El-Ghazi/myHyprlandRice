@@ -59,7 +59,7 @@ done
 require_command git
 require_command readlink
 require_command realpath
-require_command stow
+require_apply_command stow
 [[ -d $PACKAGE_ROOT ]] || die "Missing Stow package: $PACKAGE_ROOT"
 
 TARGET=$(realpath -m -- "$TARGET")
@@ -144,6 +144,7 @@ while IFS= read -r -d '' tracked_path; do
         same_target "$source_path" "$target_path" || conflicts+=("$relative")
     fi
 done < <(git -C "$REPO_ROOT" ls-files -z -- dotfiles)
+wait "$!" || die 'Could not enumerate tracked dotfiles.'
 
 is_stale_managed_link() {
     local link_path=$1
@@ -164,6 +165,7 @@ if [[ -d $TARGET/.config ]]; then
         is_stale_managed_link "$link_path" || continue
         stale_managed_links+=("${link_path#"$TARGET/"}")
     done < <(find "$TARGET/.config" -type l -print0)
+    wait "$!" || die 'Could not inspect existing configuration links.'
 fi
 
 backup_base=${XDG_STATE_HOME:-$TARGET/.local/state}/myhyprlandrice/backups
@@ -288,7 +290,7 @@ stow_args=(--restow --no-folding --dir "$REPO_ROOT" --target "$TARGET" dotfiles)
 
 if [[ $DRY_RUN -eq 1 ]]; then
     print_command stow "${stow_args[@]}"
-    success 'Link dry run complete.'
+    info 'Stow conflict simulation will run on apply, after any backups.'
     exit 0
 fi
 

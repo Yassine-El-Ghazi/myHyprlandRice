@@ -24,7 +24,7 @@ Reproduce this dotfiles setup on an Arch-based system.
 
 Options:
   --profile core|desktop|full  Package profile (default: desktop)
-  --dry-run                    Print every mutation without applying it
+  --dry-run                    Preview setup and report deferred checks
   --yes                        Accept package and conflict-backup prompts
   --allow-aur                  Explicitly allow reviewed AUR package builds
   --fork-key FILE              Register your public SSH signing key for a fork
@@ -133,12 +133,13 @@ if [[ $LINK_DOTFILES -eq 1 ]]; then
 fi
 
 if [[ $CONFIGURE_SYSTEM -eq 1 && ( $PROFILE == desktop || $PROFILE == full ) ]]; then
-    "$REPO_ROOT/scripts/configure-system.sh" "${common_args[@]}"
+    MYHYPR_LINK_PLANNED=$LINK_DOTFILES "$REPO_ROOT/scripts/configure-system.sh" "${common_args[@]}"
 fi
 
 if [[ $INSTALL_HOOKS -eq 1 ]]; then
-    info 'Enabling repository-local Git hooks'
+    info 'Repository-local Git hook setup'
     if [[ $DRY_RUN -eq 1 ]]; then
+        require_apply_command git
         print_command git -C "$REPO_ROOT" config core.hooksPath .githooks
         print_command git -C "$REPO_ROOT" config gpg.format ssh
         print_command git -C "$REPO_ROOT" config gpg.ssh.allowedSignersFile \
@@ -159,5 +160,6 @@ if [[ $DRY_RUN -eq 0 ]]; then
     "$REPO_ROOT/scripts/doctor.sh" --profile "$PROFILE"
     success 'Bootstrap complete. Log out and back in before starting Hyprland.'
 else
-    success 'Dry run complete.'
+    print_command "$REPO_ROOT/scripts/doctor.sh" --profile "$PROFILE"
+    info 'Preview only. Final checks run on apply.'
 fi
