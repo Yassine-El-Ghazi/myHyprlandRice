@@ -147,9 +147,11 @@ def main(arguments):
                 active = not active
                 write_deadline(fd, time.monotonic() + PRESENTATION_SECONDS if active else 0)
             running = bool(daemon_pids())
+            status = "notactive" if not running else "presentation" if active else "active"
             print(json.dumps({
                 "text": "ERROR" if not running else "PRESENTING" if active else "RUNNING",
-                "class": "notactive" if not running else "presentation" if active else "active",
+                "class": status,
+                "alt": status,
                 "tooltip": ("Hypridle is unavailable; click to start it" if not running else
                             "Presentation mode: dimming and automatic sleep paused for up to one hour\n"
                             "Locking remains enabled\nLeft: End presentation\nRight: Lock Screen" if active else
@@ -164,8 +166,11 @@ if __name__ == "__main__":
         sys.exit(main(sys.argv[1:]))
     except (OSError, ValueError, subprocess.SubprocessError):
         if sys.argv[1:] == ["status"]:
-            print(json.dumps({"text": "ERROR", "class": "notactive",
+            print(json.dumps({"text": "ERROR", "class": "notactive", "alt": "notactive",
                               "tooltip": "Idle controls unavailable; check the graphical session"}))
+            # Waybar hides even valid error JSON on a nonzero exit.
+            if os.environ.get("MYHYPR_WAYBAR_STATUS") == "1":
+                sys.exit(0)
         else:
             print("Idle control failed; locking needs attention.", file=sys.stderr)
         sys.exit(1)
