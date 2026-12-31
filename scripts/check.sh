@@ -265,6 +265,7 @@ run_check 'Package bootstrap behavior' "$REPO_ROOT/tests/test-install-packages.s
 run_check 'Fresh installation previews' "$REPO_ROOT/tests/test-bootstrap-preview.sh"
 run_check 'Arch maintenance helper safety' "$REPO_ROOT/tests/test-arch-helpers.sh"
 run_check 'Stow and bootstrap behavior' "$REPO_ROOT/tests/test-link-dotfiles.sh"
+run_check 'Doctor diagnostics and command profiles' "$REPO_ROOT/tests/test-doctor.sh"
 run_check 'Fork signing setup' python3 "$REPO_ROOT/tests/test-fork-setup.py"
 run_check 'System integration behavior' "$REPO_ROOT/tests/test-configure-system.sh"
 run_check 'Graphical session service isolation' "$REPO_ROOT/tests/test-session-services.sh"

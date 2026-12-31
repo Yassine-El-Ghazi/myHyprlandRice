@@ -26,18 +26,25 @@ kitty_config="$REPO_ROOT/dotfiles/.config/kitty/kitty.conf"
 nvidia_environment="$REPO_ROOT/dotfiles/.config/hypr/conf/environments/nvidia.lua"
 nvidia_environment_compat="$REPO_ROOT/dotfiles/.config/hypr/conf/environments/nvidia.conf"
 rustup_fish="$REPO_ROOT/dotfiles/.config/fish/conf.d/rustup.fish"
-for maintenance_package in bubblewrap util-linux; do
+for maintenance_package in bubblewrap util-linux openssh; do
     rg -Fxq "$maintenance_package" "$core_manifest" || {
-        printf 'Core profile is missing maintenance sandbox package: %s\n' \
+        printf 'Core profile is missing maintenance package: %s\n' \
             "$maintenance_package" >&2
         exit 1
     }
     rg -q "(^|[[:space:]])${maintenance_package}([[:space:]]|$)" \
         "$validation_workflow" || {
-        printf 'CI is missing maintenance sandbox package: %s\n' \
+        printf 'CI is missing maintenance package: %s\n' \
             "$maintenance_package" >&2
         exit 1
     }
+done
+for desktop_package in hyprshutdown grimblast-git; do
+    [[ $(rg -Fxc "$desktop_package" "$desktop_manifest") == 1 ]]
+    if rg -Fxq "$desktop_package" "$core_manifest"; then
+        printf 'Desktop package found in core: %s\n' "$desktop_package" >&2
+        exit 1
+    fi
 done
 for editor_dependency in base-devel curl tree-sitter-cli; do
     rg -Fxq "$editor_dependency" "$core_manifest" || {

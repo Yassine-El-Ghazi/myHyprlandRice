@@ -1,6 +1,7 @@
 # Portable CLI, shells, editor, and repository quality gates
 base-devel
 git
+openssh
 stow
 rsync
 bubblewrap

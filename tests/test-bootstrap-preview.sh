@@ -11,7 +11,7 @@ units=dotfiles/.config/systemd/user
 mkdir -p "$bin" "$home" "$fixture/runtime" "$fixture/scripts" "$fixture/$units" \
     "$fixture/defaults" "$fixture/packages/arch"
 cp "$repo/bootstrap.sh" "$fixture/"
-cp "$repo"/scripts/{lib,install-packages,migrate-namespace,migrate-local,repair-flatpak,link-dotfiles,seed-runtime,configure-system}.sh "$fixture/scripts/"
+cp "$repo"/scripts/{lib,setup-fork,install-packages,migrate-namespace,migrate-local,repair-flatpak,link-dotfiles,seed-runtime,configure-system}.sh "$fixture/scripts/"
 cp "$repo/packages/arch/"{core,desktop,full}.txt "$fixture/packages/arch/"
 cp "$repo/$units"/*.{service,target} "$fixture/$units/"
 touch "$fixture/dotfiles/.bashrc" "$fixture/defaults/setting"
@@ -68,11 +68,15 @@ reject() {
 }
 
 cp -a "$home" "$fixture/before"
+run_fixture 1 bootstrap.sh --dry-run --fork-key fixture.pub
+expect 'Required command not found: ssh-keygen'
+reject 'pacman'
 for profile in core desktop full; do
     run_fixture 0 bootstrap.sh --profile "$profile" --dry-run
     expect 'No AUR helper found'
     expect 'Apply with --allow-aur'
     expect 'sudo pacman -S --needed --'
+    expect ' openssh '
     expect 'Missing command required on apply: stow'
     expect 'stow --restow --no-folding'
     expect 'Runtime defaults: would copy 1'
