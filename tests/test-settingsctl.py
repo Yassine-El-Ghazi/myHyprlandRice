@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -131,6 +132,81 @@ class SettingsCtlTests(unittest.TestCase):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes((REPO_ROOT / "defaults" / relative).read_bytes())
         return target
+
+    def test_blur_matches_wallpaper_format_before_writing(self) -> None:
+        blur = self.shipped_setting("blur.sh")
+        for value in ("50x30", "1x02", "0x0"):
+            self.run_ctl("set", "blur_effect", value)
+            self.assertEqual(self.run_ctl("get", "blur_effect").stdout, value)
+        before = blur.stat()
+        for value in ("", "x", "1x", "x1", "1X2", "1x2x3", "-1x2", "1x2 ", "１x2", "1x2\n"):
+            with self.subTest(value=value):
+                self.run_ctl("set", "blur_effect", value, success=False)
+                self.assertEqual(blur.read_bytes(), b"0x0\n")
+                self.assertEqual(blur.stat().st_ino, before.st_ino)
+
+    def test_post_command_runs_after_persistence(self) -> None:
+        groups = json.loads(self.schema.read_text())
+        choice = groups[0]["settings"][0]
+        choice["post_command"] = "~/missing-command"
+        self.schema.write_text(json.dumps(groups))
+        result = self.run_ctl("set", "choice", "two", success=False)
+        self.assertEqual(result.returncode, 3)
+        self.assertNotIn(str(self.root), result.stderr)
+        self.assertEqual(self.run_ctl("get", "choice").stdout, "two")
+
+        # A detached command can fail later without changing the save result.
+        choice["post_command"] = "false"
+        self.schema.write_text(json.dumps(groups))
+        self.run_ctl("set", "choice", "one")
+        self.assertEqual(self.run_ctl("get", "choice").stdout, "one")
+
+    @unittest.skipUnless(shutil.which("qs"), "Quickshell is unavailable")
+    def test_settings_window_offscreen(self) -> None:
+        runtime = self.root.parent / "run"
+        runtime.mkdir(mode=0o700)
+        config = self.root / ".config/myhypr"
+        (config / "bin").mkdir(parents=True)
+        settings = [
+            dict(id="blur_effect", type="textfield", default="50x30"),
+            dict(id="toggle", type="toggle", default="off", true_value="on", false_value="off",
+                 post_command="false"),
+            dict(id="choice", type="choose", default="one", options=["one", "two"],
+                 post_command="~/missing-command"),
+        ]
+        for setting in settings:
+            setting.update(name=setting["id"], file="~/" + setting["id"], instructions="")
+        groups = [dict(group="Fields", description="", settings=settings),
+                  dict(group="Other", description="", settings=[])]
+        (config / "settings-schema.json").write_text(json.dumps(groups))
+        helper = config / "bin/settingsctl"
+        helper.write_text("""#!/bin/sh
+case "$1:$2:$3" in
+    get:blur_effect:) sleep 0.1 ;;
+    set:toggle:*) if [ ! -f "$HOME/choice" ]; then echo "private diagnostic" >&2; exit 1; fi ;;
+    set:choice:one) exit 1 ;;
+    set:choice:two) sleep 0.2 ;;
+esac
+exec "$HOME/ctl" "$@"
+""")
+        helper.chmod(0o700)
+        (self.root / "ctl").symlink_to(SETTINGSCTL)
+        for directory in ("SettingsApp", "shared"):
+            shutil.copytree(REPO_ROOT / "dotfiles/.config/quickshell" / directory, self.root / directory)
+        shell = self.root / "shell.qml"
+        shutil.copyfile(REPO_ROOT / "tests/settings-window.qml", shell)
+        result = subprocess.run(
+            ["qs", "-p", str(shell)], cwd=self.root, timeout=12, capture_output=True, text=True,
+            env={"HOME": str(self.root), "PATH": os.environ["PATH"], "LANG": "C.UTF-8",
+                 "QT_QPA_PLATFORM": "offscreen",
+                 "XDG_RUNTIME_DIR": str(runtime), "TMPDIR": str(runtime)},
+        )
+        self.assertEqual(result.returncode, 0)
+        self.assertTrue("Settings window checks passed" in result.stderr + result.stdout,
+                        "Offscreen settings checks did not finish")
+        self.assertEqual((self.root / "blur_effect").read_text(), "0x0\n")
+        self.assertEqual((self.root / "choice").read_text(), "two\n")
+        self.assertEqual((self.root / "toggle").read_text(), "on\n")
 
     def test_rofi_border_round_trip(self) -> None:
         border = self.shipped_setting("rofi-border.rasi")

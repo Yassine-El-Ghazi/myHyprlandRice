@@ -131,6 +131,9 @@ of signed upstream updates. Use your fork URL when cloning, configure your Git
 name/email, and choose a key you control. An ordinary SSH key works; a hardware
 security key is optional.
 
+Bootstrap processes `--fork-key` before installing packages, even during a
+dry run. Have `ssh-keygen` (Arch package `openssh`) available first.
+
 If you need a signing key, create one with OpenSSH, choosing an unused filename
 and a passphrase, then pass its `.pub` file to setup:
 
