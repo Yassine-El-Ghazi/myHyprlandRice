@@ -142,12 +142,12 @@ check_commands() {
 }
 
 core_commands=(
-    git stow rsync jq bash zsh fish nvim kitty rg fd fzf eza bat fastfetch btop
+    git ssh-keygen stow rsync jq bash zsh fish nvim kitty rg fd fzf eza bat fastfetch btop
     tree-sitter oh-my-posh lua luac shellcheck shfmt gitleaks python
 )
 desktop_commands=(
-    Hyprland hyprctl hypridle hyprlock hyprpicker waybar 'qs|quickshell' rofi
-    walker swaync-client nwg-dock-hyprland awww matugen grim slurp
+    Hyprland hyprctl hypridle hyprlock hyprpicker hyprshutdown waybar 'qs|quickshell' rofi
+    walker swaync-client nwg-dock-hyprland awww matugen grim slurp grimblast
     hyprshot satty wl-copy tesseract brightnessctl playerctl nm-applet
     blueman-manager pavucontrol wpctl pactl notify-send nautilus yazi
     gnome-calculator gnome-text-editor gnome-software qalculate-gtk rofimoji pinta evolution
@@ -191,15 +191,33 @@ fi
 
 managed=0
 unmanaged=0
+unmanaged_details=()
+detail_limit=10
 while IFS= read -r -d '' tracked_path; do
     relative=${tracked_path#dotfiles/}
     [[ $relative == .stow-local-ignore ]] && continue
     source_path="$REPO_ROOT/$tracked_path"
     target_path="$HOME/$relative"
-    if [[ -e $target_path || -L $target_path ]] && [[ $target_path -ef $source_path ]]; then
-        managed=$((managed + 1))
+    if [[ -e $target_path || -L $target_path ]]; then
+        if [[ $target_path -ef $source_path ]]; then
+            managed=$((managed + 1))
+            continue
+        fi
+        reason=mismatched
     else
-        unmanaged=$((unmanaged + 1))
+        reason=missing
+    fi
+    unmanaged=$((unmanaged + 1))
+    # Count even accidentally tracked overrides, but keep their names private.
+    case $relative in
+        .bashrc_custom|.zshrc_custom|.config/fish/config.local.fish|\
+        .config/bashrc/custom/*|.config/zshrc/custom/*|.config/hypr/local.lua|\
+        .config/hypr/monitors.conf|.config/hypr/monitors.lua|\
+        .config/hypr/workspaces.conf|.config/hypr/workspaces.lua) continue ;;
+    esac
+    if (( ${#unmanaged_details[@]} < detail_limit )); then
+        LC_ALL=C printf -v detail '  %s: %q' "$reason" "$tracked_path"
+        unmanaged_details+=("$detail")
     fi
 done < <(git -C "$REPO_ROOT" ls-files -z -- dotfiles)
 
@@ -207,6 +225,13 @@ if [[ $unmanaged -eq 0 ]]; then
     ok "$managed tracked dotfiles resolve to this checkout"
 else
     problem "$unmanaged tracked dotfiles are not linked (managed: $managed)"
+    for detail in "${unmanaged_details[@]}"; do
+        printf '%s\n' "$detail" >&2
+    done
+    omitted=$((unmanaged - ${#unmanaged_details[@]}))
+    if (( omitted )); then
+        printf '  ... %d more omitted\n' "$omitted" >&2
+    fi
 fi
 
 folded=()
@@ -220,10 +245,10 @@ else
 fi
 
 runtime_links=()
+[[ -L $HOME/.config/hypr/local.lua ]] && runtime_links+=('local Hyprland override')
 runtime_paths=(
     .config/fish/fish_variables
     .config/waypaper/config.ini
-    .config/hypr/local.lua
     .config/gtk-3.0/colors.css
     .config/gtk-4.0/colors.css
     .config/hypr/colors.conf
@@ -268,7 +293,7 @@ shadowed=()
 for command_name in matugen oh-my-posh; do
     command_path=$(command -v "$command_name" 2>/dev/null || true)
     [[ $command_path == "$HOME/.local/bin/"* && -x /usr/bin/$command_name ]] && \
-        shadowed+=("$command_name ($command_path)")
+        shadowed+=("$command_name")
 done
 if ((${#shadowed[@]})); then
     problem "User-local binaries shadow packaged tools: ${shadowed[*]}"
@@ -309,7 +334,7 @@ legacy_runtime_paths=(
 )
 active_legacy=()
 for path in "${legacy_runtime_paths[@]}"; do
-    [[ -e $path || -L $path ]] && active_legacy+=("$path")
+    [[ -e $path || -L $path ]] && active_legacy+=("${path#"$HOME/"}")
 done
 if ((${#active_legacy[@]})); then
     problem "Legacy ML4W runtime paths remain; run scripts/migrate-namespace.sh: ${active_legacy[*]}"
