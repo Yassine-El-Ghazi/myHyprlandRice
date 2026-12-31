@@ -129,6 +129,8 @@ def declared_choices(setting: dict[str, Any]) -> list[str]:
 def validate_value(setting: dict[str, Any], value: str) -> None:
     if "\x00" in value or "\n" in value or "\r" in value:
         fail("Settings values must fit on one line")
+    if setting["id"] == "blur_effect" and not re.fullmatch(r"[0-9]+x[0-9]+", value):
+        fail("Expected a blur value such as 50x30 or 0x0")
     if setting.get("type") in {"choose", "files", "folders"} and value not in declared_choices(setting):
         fail(f"Value is not one of the declared options: {value}")
 
@@ -226,7 +228,11 @@ def main(arguments: list[str]) -> int:
         return 2
     validate_value(setting, arguments[2])
     replace_value(setting, arguments[2])
-    run_post_command(setting)
+    try:
+        run_post_command(setting)
+    except (OSError, ValueError):
+        print("settingsctl: saved, but the post-command could not start", file=sys.stderr)
+        return 3
     return 0
 
 
