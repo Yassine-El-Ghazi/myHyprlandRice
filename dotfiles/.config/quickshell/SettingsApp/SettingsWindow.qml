@@ -31,6 +31,18 @@ FloatingWindow {
     property var settingsData: []
     property int selectedGroupIndex: 0
 
+    property var values: Object.create(null)
+    Component {
+        id: valueComponent
+        SettingValue { scriptPath: root.scriptPath }
+    }
+
+    function valueFor(setting) {
+        if (!values[setting.id])
+            values[setting.id] = valueComponent.createObject(root, {setting: setting})
+        return values[setting.id]
+    }
+
     // Load and parse the JSON configuration on startup
     Process {
         command: ["cat", root.schemaPath]
@@ -186,38 +198,30 @@ FloatingWindow {
                                 id: fieldItem
                                 Layout.preferredWidth: 220
                                 Layout.preferredHeight: 40
-                                property string exactVal: ""
-                                property var dropdownOptions: modelData.type === "choose" ? modelData.options : []
-
-                                // 1. Fetch exact value (--get)
-                                Process {
-                                    command: [root.scriptPath, "get", modelData.id]
-                                    running: true
-                                    stdout: StdioCollector {
-                                        onStreamFinished: {
-                                            fieldItem.exactVal = this.text.trim();
-                                        }
+                                readonly property SettingValue value: root.valueFor(modelData)
+                                enabled: !value.busy && value.confirmed !== null
+                                onValueChanged: if (root.visible) value.refresh()
+                                Connections {
+                                    target: root
+                                    function onVisibleChanged() {
+                                        if (root.visible) fieldItem.value.refresh()
                                     }
                                 }
 
-                                // 2. Dynamically fetch files/folders list if needed
-                                Process {
-                                    running: modelData.type === "files" || modelData.type === "folders"
-                                    command: [root.scriptPath, "choices", modelData.id]
-                                    stdout: StdioCollector {
-                                        onStreamFinished: {
-                                            var out = this.text.trim();
-                                            if (out !== "") {
-                                                fieldItem.dropdownOptions = out.split("\n");
-                                            }
-                                        }
+                                Text {
+                                    anchors.top: parent.bottom
+                                    anchors.topMargin: 3
+                                    anchors.right: parent.right
+                                    text: fieldItem.value.message
+                                    color: fieldItem.value.failed ? theme.error : theme.on_background
+                                    font.pixelSize: 12
+                                    font.family: theme.fontFamily
+                                    Accessible.role: Accessible.StaticText
+                                    Accessible.name: modelData.name + " " + text
+                                    onTextChanged: {
+                                        if (this.text && fieldItem.value.failed)
+                                            Accessible.announce(Accessible.name, Accessible.Polite)
                                     }
-                                }
-
-                                // 3. Hidden Save Process (--set)
-                                Process {
-                                    id: saveProc
-                                    running: false
                                 }
 
                                 // --- UI COMPONENTS ---
@@ -238,7 +242,9 @@ FloatingWindow {
                                         verticalAlignment: Text.AlignVCenter
                                         color: theme.on_background
                                         font.pixelSize: 14
-                                        text: fieldItem.exactVal
+                                        text: root.visible ? fieldItem.value.displayed : ""
+                                        Accessible.name: modelData.name
+                                        onTextEdited: fieldItem.value.message = ""
                                         clip: true
 
                                         Text {
@@ -251,9 +257,7 @@ FloatingWindow {
                                         }
 
                                         onAccepted: {
-                                            saveProc.command = [root.scriptPath, "set", modelData.id, valInput.text]
-                                            saveProc.running = true
-                                            fieldItem.exactVal = valInput.text
+                                            fieldItem.value.save(text)
                                             valInput.focus = false
                                         }
                                     }
@@ -265,10 +269,8 @@ FloatingWindow {
                                     anchors.verticalCenter: parent.verticalCenter
                                     visible: modelData.type === "toggle"
 
-                                    checked: {
-                                        var tVal = modelData.true_value !== undefined ? modelData.true_value : "true"
-                                        return fieldItem.exactVal === tVal
-                                    }
+                                    Accessible.name: modelData.name
+                                    checked: fieldItem.value.displayed === (modelData.true_value ?? "true")
 
                                     // Custom styling for the dark theme
                                     indicator: Rectangle {
@@ -292,15 +294,8 @@ FloatingWindow {
                                         }
                                     }
 
-                                    onClicked: {
-                                        var tVal = modelData.true_value !== undefined ? modelData.true_value : "true"
-                                        var fVal = modelData.false_value !== undefined ? modelData.false_value : "false"
-                                        var newVal = checked ? tVal : fVal
-
-                                        saveProc.command = [root.scriptPath, "set", modelData.id, newVal]
-                                        saveProc.running = true
-                                        fieldItem.exactVal = newVal
-                                    }
+                                    onToggled: fieldItem.value.save(checked
+                                        ? (modelData.true_value ?? "true") : (modelData.false_value ?? "false"))
                                 }
 
                                 // C. DROPDOWN (ComboBox)
@@ -308,25 +303,10 @@ FloatingWindow {
                                     id: combo
                                     anchors.fill: parent
                                     visible: modelData.type === "choose" || modelData.type === "files" || modelData.type === "folders"
-                                    model: fieldItem.dropdownOptions
-
-                                    // Keep dropdown highlighted choice in sync with exact value
-                                    onModelChanged: updateIndex()
-                                    Connections {
-                                        target: fieldItem
-                                        function onExactValChanged() { combo.updateIndex() }
-                                    }
-                                    function updateIndex() {
-                                        var idx = combo.find(fieldItem.exactVal)
-                                        if (idx >= 0) combo.currentIndex = idx
-                                    }
-
-                                    onActivated: function(index) {
-                                        var newVal = combo.textAt(index)
-                                        saveProc.command = [root.scriptPath, "set", modelData.id, newVal]
-                                        saveProc.running = true
-                                        fieldItem.exactVal = newVal
-                                    }
+                                    Accessible.name: modelData.name
+                                    model: fieldItem.value.options
+                                    currentIndex: fieldItem.value.options.indexOf(fieldItem.value.displayed)
+                                    onActivated: index => fieldItem.value.save(textAt(index))
 
                                     // Custom styling for the dropdown button
                                     background: Rectangle {
