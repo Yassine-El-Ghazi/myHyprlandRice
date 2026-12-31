@@ -123,19 +123,21 @@ def maintain(wipe=False):
     else:
         failures = []
     now = datetime.now(timezone.utc)
+    removal_requested = False
     for entry in items():
         if not wipe and not expired(entry, now):
             continue
         remove(entry)
-    # Activate requests may be dispatched asynchronously. Observe completion
-    # instead of treating a successful CLI send as evidence of deletion.
-    for _ in range(20):
-        remaining = items()
-        if not any(wipe or expired(entry, now) for entry in remaining):
-            break
-        time.sleep(0.025)
-    else:
-        raise ValueError("clipboard history remains")
+        removal_requested = True
+    # Removals may be asynchronous. Always verify wipes, even of empty stores.
+    if wipe or removal_requested:
+        for _ in range(20):
+            remaining = items()
+            if not any(wipe or expired(entry, now) for entry in remaining):
+                break
+            time.sleep(0.025)
+        else:
+            raise ValueError("clipboard history remains")
     if failures:
         raise ValueError("active clipboard could not be cleared")
     set_state(mode)

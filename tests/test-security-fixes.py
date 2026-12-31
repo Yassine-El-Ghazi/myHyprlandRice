@@ -173,6 +173,7 @@ class ClipboardTests(unittest.TestCase):
         self.mode = "show_pinned_only"
         self.paused = False
         self.calls = []
+        self.inventories = 0
         self.fail_action = None
         self.leave_entry = False
         self.patch = patch.object(clipboard, "command", side_effect=self.provider)
@@ -196,6 +197,7 @@ class ClipboardTests(unittest.TestCase):
         if arguments[1] == "state":
             return json.dumps({"states": [self.mode, "paused" if self.paused else "unpaused"]})
         if arguments[1].endswith("elephant-query.py"):
+            self.inventories += 1
             values = list(self.entries.values())
             if self.mode == "show_pinned_only":
                 values = [entry for entry in values if "pinned" in entry["state"]]
@@ -232,13 +234,23 @@ class ClipboardTests(unittest.TestCase):
         self.entry("old", age=86401)
         self.entry("old_image", age=86401, pinned=True, image=True)
         clipboard.maintain()
+        self.assertEqual(self.inventories, 2)
         self.assertEqual(set(self.entries), {"recent", "within_day"})
         self.assertFalse(any(call[0] == "wl-copy" for call in self.calls))
         self.assertFalse(self.paused)
 
-    def test_previous_pause_is_preserved(self):
+    def test_expiry_waits_for_asynchronous_removal(self):
+        self.entry("old", age=86401)
+        self.leave_entry = True
+        with patch.object(clipboard.time, "sleep", side_effect=lambda _: self.entries.pop("old")):
+            clipboard.maintain()
+        self.assertEqual(self.inventories, 3)
+        self.assertFalse(self.paused)
+
+    def test_empty_wipe_still_verifies_and_preserves_pause(self):
         self.paused = True
         clipboard.maintain(wipe=True)
+        self.assertEqual(self.inventories, 2)
         self.assertTrue(self.paused)
 
     def test_provider_or_active_selection_failure_stays_paused(self):
@@ -286,8 +298,18 @@ class ClipboardTests(unittest.TestCase):
         service = (REPO / "dotfiles/.config/systemd/user/elephant.service").read_text()
         self.assertIn("ExecStart=/usr/bin/python3 %h/.config/myhypr/bin/elephant-storage.py --fallback", service)
 
+    def test_recent_history_needs_one_inventory_and_preserves_pause(self):
+        self.paused = True
+        self.entry("recent", pinned=True, image=True)
+        clipboard.maintain()
+        self.assertEqual(self.inventories, 1)
+        self.assertIn("recent", self.entries)
+        self.assertTrue(self.paused)
+        self.assertEqual(self.mode, "show_pinned_only")
+
     def test_empty_history_keeps_collection_running(self):
         clipboard.maintain()
+        self.assertEqual(self.inventories, 1)
         self.assertFalse(self.paused)
         self.assertEqual(self.mode, "show_pinned_only")
 
