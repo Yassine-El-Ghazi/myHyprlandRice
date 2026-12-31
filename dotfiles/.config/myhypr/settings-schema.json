@@ -94,7 +94,7 @@
     },{
       "name": "Blur Effect",
       "id": "blur_effect",
-      "instructions": "Enter the value for the blur effect",
+      "instructions": "Use two numbers like 50x30, or 0x0 to disable blur.",
       "file": "~/.config/myhypr/settings/blur.sh",
       "type": "textfield",
       "mode": "overwrite",
