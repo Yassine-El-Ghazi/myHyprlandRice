@@ -9,8 +9,6 @@
 
 -- Start Polkit
 
--- Load Wallpaper
-
 -- Load Notification Daemon
 
 -- Load GTK settings
@@ -21,23 +19,13 @@
 
 -- Show the local welcome panel once
 
--- Start autostart cleanup
-
--- Start the Top Bar (Waybar)
-
--- Start the Bottom Dock
-
--- Start the Wallpaper & Notifications
+-- Wallpaper and panels start together through start-session-services.sh.
 
 hl.on("hyprland.start", function()
     hl.exec_cmd("/usr/bin/bash ~/.config/myhypr/listeners.sh --startall")
     hl.exec_cmd("/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1")
-    hl.exec_cmd("/usr/bin/bash ~/.config/hypr/scripts/wallpaper-restore.sh")
     hl.exec_cmd("/usr/bin/swaync")
     hl.exec_cmd("/usr/bin/bash ~/.config/hypr/scripts/gtk.sh")
     hl.exec_cmd("/usr/bin/bash ~/.config/hypr/scripts/hypridle.sh start")
     hl.exec_cmd("/usr/bin/bash ~/.config/myhypr/scripts/myhypr-autostart.sh")
-    hl.exec_cmd("/usr/bin/bash ~/.config/hypr/scripts/cleanup.sh")
-    hl.exec_cmd("/usr/bin/bash ~/.config/waybar/launch.sh")
-    hl.exec_cmd("/usr/bin/bash ~/.config/nwg-dock-hyprland/launch.sh")
 end)
