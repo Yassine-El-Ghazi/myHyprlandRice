@@ -451,8 +451,15 @@ A dotfiles preview fetches without moving the active branch, materializes the
 incoming revision separately, and runs its required validation and publication
 audit as the regular user. Each isolated candidate command has a fixed
 five-minute deadline, so an incoming check cannot hang maintenance forever.
-Incoming code cannot obtain privileges merely by being fetched. Apply records
-a private checkpoint before mutation and can
+Incoming code cannot obtain privileges merely by being fetched.
+
+The installed updater checks the candidate's package manifests for the selected
+profile. If the preview lists missing AUR requirements, review their PKGBUILDs
+and related build files, install a suitable provider separately, and run the
+preview again. Apply rechecks the requirements and stops before authentication
+or checkout changes if any remain, even with `--yes`.
+
+Apply records a private checkpoint before mutation and can
 restore the previous Git revision, managed links, allow-listed mutable state,
 selectors, graphical user-service state, and displaced-file backups on every
 supported filesystem.
