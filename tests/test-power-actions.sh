@@ -84,6 +84,8 @@ rg -Fq 'lock_cmd = ~/.config/hypr/scripts/power.sh lock' \
     "$REPO_ROOT/dotfiles/.config/hypr/hypridle.conf" || fail 'idle lock does not use shared helper'
 rg -q '^\s*text\s*=\s*\$TIME\s*$' "$REPO_ROOT/dotfiles/.config/hypr/hyprlock.conf" || \
     fail 'lock screen clock does not use the native 24-hour label'
+rg -q '^\s*text\s*=\s*\$LAYOUT\[!,,,\]\s*$' "$REPO_ROOT/dotfiles/.config/hypr/hyprlock.conf" || \
+    fail 'lock screen must hide the first layout and use native names for the other three groups'
 
 rg -Fq 'Quickshell.execDetached(["/usr/bin/bash", root.powerScript, btn.action])' \
     "$POWER_WINDOW" || fail 'power drawer does not launch independent typed actions'
