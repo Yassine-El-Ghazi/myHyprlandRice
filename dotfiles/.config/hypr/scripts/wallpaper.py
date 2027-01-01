@@ -321,7 +321,25 @@ class Wallpaper:
                 return "dark" if line.partition("=")[2].strip() in ("1", "true") else "light"
         return "light"
 
-    def refresh(self, data):
+    def refresh_dock(self, failures):
+        try:
+            with contextlib.ExitStack() as stack:
+                output = subprocess.DEVNULL
+                if self.verbose:
+                    output = stack.enter_context((self.cache / "wallpaper-panels.log").open("ab"))
+                    os.fchmod(output.fileno(), 0o600)
+                dock = subprocess.Popen([str(self.config / "nwg-dock-hyprland/launch.sh")],
+                                        stdout=output, stderr=output, start_new_session=True, close_fds=True)
+            try:
+                status = dock.wait(timeout=0.1)
+                if status:
+                    failures.append(f"Dock refresh failed (exit status {status})")
+            except subprocess.TimeoutExpired:
+                pass
+        except OSError as error:
+            failures.append(f"Dock refresh failed ({failure_reason(error)})")
+
+    def refresh(self, data, *, login=False):
         applied = data["applied"]
         if not Path(applied).is_file():
             raise WallpaperError("Applied wallpaper asset is missing; restore it before refreshing")
@@ -359,23 +377,9 @@ class Wallpaper:
             (self.cache / "current_wallpaper.rasi").write_text(
                 '* { current-image: url(' + json.dumps(str(blurred)) + ', height); }\n')
         update("Square asset refresh", ["magick", applied, "-gravity", "Center", "-extent", "1:1", str(square)])
-        update("Waybar refresh", [str(self.config / "waybar/launch.sh")], retain_lock=False)
-        try:
-            with contextlib.ExitStack() as stack:
-                output = subprocess.DEVNULL
-                if self.verbose:
-                    output = stack.enter_context((self.cache / "wallpaper-panels.log").open("ab"))
-                    os.fchmod(output.fileno(), 0o600)
-                dock = subprocess.Popen([str(self.config / "nwg-dock-hyprland/launch.sh")],
-                                        stdout=output, stderr=output, start_new_session=True, close_fds=True)
-            try:
-                status = dock.wait(timeout=0.1)
-                if status:
-                    failures.append(f"Dock refresh failed (exit status {status})")
-            except subprocess.TimeoutExpired:
-                pass
-        except OSError as error:
-            failures.append(f"Dock refresh failed ({failure_reason(error)})")
+        if not login:
+            update("Waybar refresh", [str(self.config / "waybar/launch.sh")], retain_lock=False)
+            self.refresh_dock(failures)
         if shutil.which("pywalfox"):
             update("Firefox color refresh", ["pywalfox", "update"])
         update("Notification refresh", ["swaync-client", "-rs"])
@@ -383,7 +387,7 @@ class Wallpaper:
             raise WallpaperError("Wallpaper state is committed; post-apply updates failed: " + "; ".join(failures)
                                  + ". Retry with wallpaper.sh --refresh")
 
-    def transition(self, original=None, effect=None, refresh=False, restore=False):
+    def transition(self, original=None, effect=None, refresh=False, restore=False, login=False):
         with self.operation("Wallpaper state access"), self.locked():
             try:
                 previous = self.read_state()
@@ -435,7 +439,7 @@ class Wallpaper:
             finally:
                 temporary.unlink(missing_ok=True)
             with self.operation("Wallpaper state is committed; post-apply updates"):
-                self.refresh(data)
+                self.refresh(data, login=login)
             print("Wallpaper applied successfully.")
 
     def wallpaper_folder(self):
@@ -519,6 +523,8 @@ def main():
     actions.add_argument("--visual-review", action="store_true", help="browse without applying a wallpaper")
     actions.add_argument("--pick-effect", action="store_true")
     actions.add_argument("--list", dest="list_images", action="store_true")
+    parser.add_argument("--login", action="store_true",
+                        help="restore colors and leave panel startup to the session helper")
     parser.add_argument("--effect")
     parser.add_argument("--verbose", action="store_true",
                         help="show raw command output and tracebacks; may disclose private paths")
@@ -526,6 +532,8 @@ def main():
     args = parser.parse_args()
     if args.path and any((args.wallpaper, args.random, args.restore, args.refresh, args.pick, args.visual_review, args.pick_effect, args.list_images)):
         parser.error("a direct path cannot be combined with another selection action")
+    if args.login and (not args.restore or args.effect is not None):
+        parser.error("--login requires a plain restore")
     if args.refresh and args.effect:
         parser.error("--refresh cannot change the effect")
     if args.visual_review and args.effect:
@@ -555,7 +563,8 @@ def main():
                 return 0
         elif args.random:
             original = random.SystemRandom().choice(wallpaper.images())
-        wallpaper.transition(original=original, effect=effect, refresh=args.refresh, restore=args.restore)
+        wallpaper.transition(original=original, effect=effect, refresh=args.refresh,
+                             restore=args.restore, login=args.login)
     except KeyboardInterrupt:
         print("Wallpaper: operation interrupted; use --restore to reconcile wallpaper state.", file=sys.stderr)
         if args.verbose:

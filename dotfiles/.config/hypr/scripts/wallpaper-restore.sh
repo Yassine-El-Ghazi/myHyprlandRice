@@ -2,4 +2,4 @@
 set -Eeuo pipefail
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-exec "$script_dir/wallpaper.sh" --restore
+exec "$script_dir/wallpaper.sh" --restore "$@"
