@@ -4,6 +4,8 @@ set -Eeuo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 # shellcheck source=scripts/lib.sh
 source "$SCRIPT_DIR/lib.sh"
+# shellcheck source=scripts/lib/packages.sh
+source "$SCRIPT_DIR/lib/packages.sh"
 
 PROFILE=desktop
 DRY_RUN=0
@@ -70,63 +72,8 @@ if [[ -r /etc/os-release ]]; then
         die 'Package automation currently supports Arch-based distributions only.'
 fi
 
-manifest_files=("$REPO_ROOT/packages/arch/core.txt")
-if [[ $PROFILE == desktop || $PROFILE == full ]]; then
-    manifest_files+=("$REPO_ROOT/packages/arch/desktop.txt")
-fi
-if [[ $PROFILE == full ]]; then
-    manifest_files+=("$REPO_ROOT/packages/arch/full.txt")
-fi
-
-declare -a specs=()
-declare -A seen_specs=()
-for manifest in "${manifest_files[@]}"; do
-    [[ -r $manifest ]] || die "Missing package manifest: $manifest"
-    while IFS= read -r line || [[ -n $line ]]; do
-        line=${line%%#*}
-        line=${line//[[:space:]]/}
-        [[ -n $line ]] || continue
-        # Manifests contain package names, never helper options or paths.
-        # Validate the complete specification before any authorization/build.
-        package_name_pattern='[a-zA-Z0-9@_+][a-zA-Z0-9@._+-]*'
-        [[ $line =~ ^${package_name_pattern}(\|${package_name_pattern})*$ ]] || \
-            die "Invalid package specification in $manifest"
-        if [[ -z ${seen_specs[$line]+x} ]]; then
-            specs+=("$line")
-            seen_specs[$line]=1
-        fi
-    done < "$manifest"
-done
-
-declare -a repo_packages=()
-declare -a aur_packages=()
-
-for spec in "${specs[@]}"; do
-    IFS='|' read -r -a alternatives <<< "$spec"
-    selected=''
-
-    for package in "${alternatives[@]}"; do
-        # Dependency checks honor virtual provisions such as elephant-all,
-        # whereas `pacman -Q` only accepts the installed package's exact name.
-        if pacman -T -- "$package" >/dev/null 2>&1; then
-            selected=$package
-            break
-        fi
-    done
-    [[ -n $selected ]] && continue
-
-    for package in "${alternatives[@]}"; do
-        if pacman -Si -- "$package" >/dev/null 2>&1; then
-            selected=$package
-            repo_packages+=("$package")
-            break
-        fi
-    done
-
-    if [[ -z $selected ]]; then
-        aur_packages+=("${alternatives[0]}")
-    fi
-done
+declare -a repo_packages=() aur_packages=()
+resolve_package_manifests "$REPO_ROOT" "$PROFILE" repo_packages aur_packages
 
 aur_helper=''
 if ((${#aur_packages[@]})); then
@@ -156,14 +103,7 @@ if ((${#repo_packages[@]} || ${#aur_packages[@]})); then
     ensure_sudo_session
 fi
 
-if ((${#repo_packages[@]})); then
-    info "Installing ${#repo_packages[@]} repository package(s)"
-    pacman_args=(sudo pacman -S --needed)
-    [[ $ASSUME_YES -eq 1 ]] && pacman_args+=(--noconfirm)
-    run "${pacman_args[@]}" -- "${repo_packages[@]}"
-else
-    success 'All repository packages are already installed.'
-fi
+install_repository_packages "${repo_packages[@]}"
 
 if [[ -n $aur_helper ]]; then
     info "Installing ${#aur_packages[@]} AUR package(s) with $aur_helper"

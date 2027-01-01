@@ -30,6 +30,7 @@ mkdir -p -- "$FIXTURE_REPO/scripts/lib" "$FIXTURE_REPO/dotfiles/.config/waybar" 
 cp -- "$PROJECT_ROOT/scripts/maintenance.sh" "$FIXTURE_REPO/scripts/maintenance.sh"
 cp -- "$PROJECT_ROOT/scripts/update.sh" "$FIXTURE_REPO/scripts/update.sh"
 cp -- "$PROJECT_ROOT/scripts/lib.sh" "$FIXTURE_REPO/scripts/lib.sh"
+cp -- "$PROJECT_ROOT/scripts/lib/packages.sh" "$FIXTURE_REPO/scripts/lib/"
 cp -- "$PROJECT_ROOT/scripts/lib/maintenance-transaction.sh" \
     "$FIXTURE_REPO/scripts/lib/maintenance-transaction.sh"
 cp -- "$PROJECT_ROOT/scripts/lib/maintenance-status.sh" \
@@ -43,11 +44,12 @@ write_fake_maintenance_library() {
         '[[ ${_MYHYPR_ORCHESTRATOR_FIXTURE_LOADED:-0} == 1 ]] && return 0' \
         '_MYHYPR_ORCHESTRATOR_FIXTURE_LOADED=1' \
         '_fixture_log() { printf "%s\n" "$1" >> "$ORCHESTRATOR_LOG"; }' \
+        '_preflight_os_supported() { [[ $ORCHESTRATOR_SCENARIO != non-arch ]]; }' \
         'maintenance_git_prepare() {' \
         '  local tx_dir=$1 candidate=$ORCHESTRATOR_CANDIDATE_COMMIT' \
         '  _fixture_log git-prepare' \
         '  maintenance_journal_update "$tx_dir" ".candidate_commit = \$candidate" --arg candidate "$candidate"' \
-        '  mkdir -m 0700 -- "$tx_dir/candidate"' \
+        '  cp -R -- "$INCOMING" "$tx_dir/candidate"' \
         '  jq -n --arg id "${tx_dir##*/}" --arg candidate "$candidate" '\''{version:1,transaction_id:$id,candidate_commit:$candidate,checks:{trusted_scan:0,audit:0,quick:0}}'\'' > "$tx_dir/git.json"' \
         '  chmod 0600 -- "$tx_dir/git.json"' \
         '}' \
@@ -144,11 +146,31 @@ write_helper "$FIXTURE_REPO/scripts/configure-system.sh" helper-configure-system
 write_helper "$FIXTURE_REPO/dotfiles/.config/waybar/launch.sh" desktop-waybar
 write_helper "$FIXTURE_REPO/dotfiles/.config/nwg-dock-hyprland/launch.sh" desktop-dock
 
-printf '%s\n' \
-    '#!/usr/bin/env bash' \
-    'printf "auth-sudo\n" >> "$ORCHESTRATOR_LOG"' \
-    'exit 0' \
-    > "$FIXTURE_BIN/sudo"
+printf '%s\n' '#!/usr/bin/env bash' '[[ $1 == remotes ]]' > "$FIXTURE_BIN/flatpak"
+for helper in paru yay; do
+    write_helper "$FIXTURE_BIN/$helper" unexpected-aur-build
+done
+cat > "$FIXTURE_BIN/sudo" <<'EOF'
+#!/usr/bin/env bash
+if [[ $1 == pacman ]]; then
+    printf "%s\n" "$*" >> "$ORCHESTRATOR_LOG"
+else
+    printf "auth-sudo\n" >> "$ORCHESTRATOR_LOG"
+fi
+EOF
+cat > "$FIXTURE_BIN/pacman" <<'EOF'
+#!/usr/bin/env bash
+printf "%s\n" "$*" >> "$ORCHESTRATOR_LOG"
+case "$*" in
+    "-T -- installed"|"-T -- virtual"|"-Si -- repo") exit 0 ;;
+    "-T -- broken") exit 2 ;;
+    "-Si -- unavailable") echo 'database error' >&2; exit 1 ;;
+    "-T -- fallback") [[ $ORCHESTRATOR_SCENARIO != satisfied ]] || exit 0 ;;&
+    "-T -- "*) echo "$3"; exit 127 ;;
+    "-Si -- "*) printf "error: package '%s' was not found\n" "$3" >&2; exit 1 ;;
+    *) exit 64 ;;
+esac
+EOF
 printf '%s\n' \
     '#!/usr/bin/env bash' \
     'if [[ $# -eq 4 && $1 == -C && $3 == rev-parse && $4 == HEAD && -r ${ORCHESTRATOR_ACTIVE_COMMIT_FILE:-} ]]; then' \
@@ -183,6 +205,12 @@ prepare_run() {
     CASE_OUTPUT="$CASE_ROOT/output.log"
     mkdir -p -- "$CASE_HOME" "$CASE_STATE" "$CASE_RUNTIME"
     chmod 0700 -- "$CASE_HOME" "$CASE_STATE" "$CASE_RUNTIME"
+    export INCOMING="$CASE_ROOT/incoming"
+    mkdir -p "$INCOMING/packages/arch" "$INCOMING/scripts/lib"
+    printf 'repo\n' > "$INCOMING/packages/arch/core.txt"
+    : > "$INCOMING/packages/arch/desktop.txt"
+    write_helper "$INCOMING/scripts/lib/packages.sh" unexpected-candidate-code
+    write_helper "$INCOMING/scripts/install-packages.sh" unexpected-candidate-code
     : > "$ORCHESTRATOR_LOG"
     printf '%s\n' "$CURRENT_COMMIT" > "$ACTIVE_COMMIT_FILE"
     ORCHESTRATOR_CANDIDATE_COMMIT=$candidate
@@ -247,7 +275,7 @@ jq -e '
     (.completed_stages | index("preflight")) != null and
     (.completed_stages | index("checkpoint")) == null
 ' "$PLAN_TX/journal.json" >/dev/null || fail 'plan mode mutated past preflight'
-assert_log_exact $'git-prepare\nsnapshot-probe\npreflight\ngit-cleanup'
+assert_log_exact $'git-prepare\n-T -- repo\n-Si -- repo\nsnapshot-probe\npreflight\ngit-cleanup'
 rg -q '^Operation: dotfiles$' "$CASE_OUTPUT" || fail 'plan omitted operation'
 rg -q '^Profile: desktop$' "$CASE_OUTPUT" || fail 'plan omitted profile'
 rg -q '^Candidate commit: [0-9a-f]{40}$' "$CASE_OUTPUT" || fail 'plan omitted candidate'
@@ -258,7 +286,80 @@ rg -q '^Recovery coverage:' "$CASE_OUTPUT" || fail 'plan omitted recovery covera
 
 prepare_run dry-run
 run_maintenance 0 apply dotfiles --profile desktop --snapshot none --yes --dry-run
-assert_log_exact $'git-prepare\nsnapshot-probe\npreflight\ngit-cleanup'
+assert_log_exact $'git-prepare\n-T -- repo\n-Si -- repo\nsnapshot-probe\npreflight\ngit-cleanup'
+
+prepare_run non-arch
+ORCHESTRATOR_SCENARIO=non-arch
+run_maintenance 69 apply dotfiles --yes
+assert_log_exact ''
+
+prepare_run satisfied
+printf 'aur|virtual\n' > "$INCOMING/packages/arch/core.txt"
+run_maintenance 0 apply dotfiles --profile core --snapshot none
+rg -Fxq 'git-promote' "$ORCHESTRATOR_LOG"
+! rg -q 'pacman -S|unexpected-|helper-install-packages' "$ORCHESTRATOR_LOG" || \
+    fail 'a satisfied dependency triggered a package install'
+
+prepare_run mixed
+printf '%s\n' installed 'repo|virtual' 'first|repo' > "$INCOMING/packages/arch/core.txt"
+printf '%s\n' 'first | repo # duplicate' 'aur|fallback' > "$INCOMING/packages/arch/desktop.txt"
+printf 'extra' > "$INCOMING/packages/arch/full.txt"
+queries=$'git-prepare\n-T -- installed\n-T -- repo\n-T -- virtual\n-T -- first\n-T -- repo\n-Si -- first\n-Si -- repo'
+desktop_queries=$queries$'\n-T -- aur\n-T -- fallback\n-Si -- aur\n-Si -- fallback'
+run_maintenance 0 plan dotfiles --profile core --snapshot none
+assert_log_exact "$queries"$'\nsnapshot-probe\npreflight\ngit-cleanup'
+rg -Fxq 'Package actions: repository=1,aur=0' "$CASE_OUTPUT"
+: > "$ORCHESTRATOR_LOG"
+run_maintenance 0 apply dotfiles --profile full --dry-run --snapshot none
+assert_log_exact "$desktop_queries"$'\n-T -- extra\n-Si -- extra\nsnapshot-probe\npreflight\ngit-cleanup'
+rg -Fxq 'Package actions: repository=1,aur=2' "$CASE_OUTPUT"
+rg -Fxq 'Manual intervention: aur-packages-missing' "$CASE_OUTPUT"
+rg -Fxq '  aur' "$CASE_OUTPUT"
+rg -Fxq '  extra' "$CASE_OUTPUT"
+
+: > "$ORCHESTRATOR_LOG"
+run_maintenance 1 apply dotfiles --profile desktop --snapshot auto --yes
+assert_log_exact "$desktop_queries"$'\ngit-cleanup'
+rg -Fq 'Apply blocked' "$CASE_OUTPUT"
+rg -Fxq '  aur' "$CASE_OUTPUT"
+blocked=$(find "$CASE_STATE/myhyprlandrice/transactions" -name journal.json \
+    -exec grep -l 'preflight-failed' {} +)
+jq -e '
+    .state == "recovered" and .failure.stage == "preflight" and
+    .completed_stages == [] and .recovery.configuration == "not-needed"
+' "$blocked" >/dev/null || fail 'blocked apply did not recover before mutation'
+[[ ! -e ${blocked%/*}/checkpoint && ! -e ${blocked%/*}/candidate ]]
+[[ ! -e $CASE_STATE/myhyprlandrice/known-good.json ]]
+[[ $(<"$ACTIVE_COMMIT_FILE") == "$CURRENT_COMMIT" ]]
+
+# A fresh transaction must recheck the provider and install only the repo choice.
+: > "$ORCHESTRATOR_LOG"
+ORCHESTRATOR_SCENARIO=satisfied
+run_maintenance 0 apply dotfiles --profile desktop --snapshot none --yes
+assert_log_exact "$queries"$'\n-T -- aur\n-T -- fallback\nsnapshot-probe\npreflight\ncheckpoint-create\nsnapshot-create\ngit-promote\nauth-sudo\npacman -S --needed --noconfirm -- repo\nhelper-migrate-namespace\nhelper-migrate-local\nhelper-repair-flatpak\nhelper-link-dotfiles\nhelper-seed-runtime\nhelper-configure-system\nowned-state\npostflight\ngit-cleanup'
+
+for invalid in missing symlink invalid broken unavailable; do
+    prepare_run "$invalid"
+    manifest="$INCOMING/packages/arch/desktop.txt"
+    expected=git-prepare
+    case $invalid in
+        missing) rm "$manifest" ;;
+        symlink) ln -sf core.txt "$manifest" ;;
+        invalid) echo 'valid|--option' > "$manifest" ;;
+        broken|unavailable)
+            echo "$invalid" > "$manifest"
+            expected+=$'\n-T -- repo\n-Si -- repo\n-T -- '"$invalid"
+            [[ $invalid != unavailable ]] || expected+=$'\n-Si -- unavailable'
+            ;;
+    esac
+    run_maintenance 1 apply dotfiles --yes
+    assert_log_exact "$expected"$'\ngit-cleanup'
+    ! rg -q 'AUR' "$CASE_OUTPUT" || fail 'misreported a failed lookup as AUR'
+    : > "$ORCHESTRATOR_LOG"
+    run_maintenance 1 plan dotfiles --snapshot none
+    ! rg -q 'Package actions:|AUR|Plan completed' "$CASE_OUTPUT" || \
+        fail 'failed resolution produced a misleading plan'
+done
 
 prepare_run apply-desktop
 WAYLAND_DISPLAY=wayland-fixture HYPRLAND_INSTANCE_SIGNATURE=hypr-fixture \
@@ -272,7 +373,7 @@ jq -e '
         "owned-state","desktop-reload","postflight","known-good"
     ]
 ' "$APPLY_TX/journal.json" >/dev/null || fail 'desktop apply did not commit exact stages'
-assert_log_exact $'git-prepare\nsnapshot-probe\npreflight\ncheckpoint-create\nsnapshot-create\ngit-promote\nauth-sudo\nhelper-install-packages\nhelper-migrate-namespace\nhelper-migrate-local\nhelper-repair-flatpak\nhelper-link-dotfiles\nhelper-seed-runtime\nhelper-configure-system\nowned-state\ndesktop-hyprctl\ndesktop-waybar\ndesktop-dock\ndesktop-qs\ndesktop-swaync-client\npostflight\ngit-cleanup'
+assert_log_exact $'git-prepare\n-T -- repo\n-Si -- repo\nsnapshot-probe\npreflight\ncheckpoint-create\nsnapshot-create\ngit-promote\nauth-sudo\npacman -S --needed --noconfirm -- repo\nhelper-migrate-namespace\nhelper-migrate-local\nhelper-repair-flatpak\nhelper-link-dotfiles\nhelper-seed-runtime\nhelper-configure-system\nowned-state\ndesktop-hyprctl\ndesktop-waybar\ndesktop-dock\ndesktop-qs\ndesktop-swaync-client\npostflight\ngit-cleanup'
 [[ $(<"$ACTIVE_COMMIT_FILE") == "$CHANGED_COMMIT" ]] || fail 'candidate was not promoted'
 jq -e --arg commit "$CHANGED_COMMIT" '.commit == $commit' \
     "$CASE_STATE/myhyprlandrice/known-good.json" >/dev/null || \
@@ -345,7 +446,7 @@ stage_markers=(
     'checkpoint:checkpoint-create'
     'snapshot:snapshot-create'
     'git-promote:git-promote'
-    'packages:helper-install-packages'
+    'packages:pacman -S --needed --noconfirm -- repo'
     'migration:helper-migrate-namespace'
     'flatpak:helper-repair-flatpak'
     'links:helper-link-dotfiles'

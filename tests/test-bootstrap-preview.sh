@@ -8,8 +8,9 @@ bin="$fixture/bin"
 home="$fixture/home"
 output="$fixture/output"
 units=dotfiles/.config/systemd/user
-mkdir -p "$bin" "$home" "$fixture/runtime" "$fixture/scripts" "$fixture/$units" \
+mkdir -p "$bin" "$home" "$fixture/runtime" "$fixture/scripts/lib" "$fixture/$units" \
     "$fixture/defaults" "$fixture/packages/arch"
+cp "$repo/scripts/lib/packages.sh" "$fixture/scripts/lib/"
 cp "$repo/bootstrap.sh" "$fixture/"
 cp "$repo"/scripts/{lib,setup-fork,install-packages,migrate-namespace,migrate-local,repair-flatpak,link-dotfiles,seed-runtime,configure-system}.sh "$fixture/scripts/"
 cp "$repo/packages/arch/"{core,desktop,full}.txt "$fixture/packages/arch/"
@@ -26,8 +27,11 @@ case "${0##*/} $*" in
     "git -C $FIXTURE ls-files -z -- dotfiles")
         printf 'dotfiles/.bashrc\0'
         exit "$GIT_STATUS" ;;
-    "pacman -T -- "*) [[ $INSTALLED == 1 ]] && exit 0; exit 127 ;;
-    "pacman -Si -- "*) [[ $3 != elephant-all && $3 != oh-my-zsh-git ]]; exit ;;
+    "pacman -T -- "*) [[ $INSTALLED == 1 ]] && exit 0; echo "$3"; exit 127 ;;
+    "pacman -Si -- "*)
+        [[ $3 == elephant-all || $3 == oh-my-zsh-git ]] || exit 0
+        printf "error: package '%s' was not found\n" "$3" >&2
+        exit 1 ;;
     "systemctl is-enabled "*|"systemctl is-active "*) [[ $INSTALLED == 1 ]]; exit ;;
 esac
 printf '%s %s\n' "${0##*/}" "$*" >> "$FIXTURE/unexpected"

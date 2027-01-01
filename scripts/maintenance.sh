@@ -33,6 +33,7 @@ CURRENT_COMMIT=''
 CANDIDATE_COMMIT=''
 CANDIDATE_CHANGED=0
 LIVE_DESKTOP=0
+declare -a DOTFILES_REPO_PACKAGES=() DOTFILES_AUR_PACKAGES=()
 
 usage() {
     cat <<'EOF'
@@ -237,9 +238,27 @@ write_snapshot_probe() {
     }
 }
 
+report_aur_blockers() {
+    printf 'Apply blocked. Review the PKGBUILDs and install these AUR requirements separately before retrying.\n'
+    printf '  %s\n' "${DOTFILES_AUR_PACKAGES[@]}"
+}
+
 prepare_update() {
     if [[ $OPERATION == dotfiles ]]; then
+        if (( EUID == 0 )) || ! _preflight_os_supported || ! command -v pacman >/dev/null; then
+            warn 'Dotfiles maintenance requires a regular user on an Arch-based host with pacman.'
+            return 69
+        fi
+        # Load trusted code before validation and keep its decisions across promotion.
+        # shellcheck source=scripts/lib/packages.sh
+        source "$SCRIPT_DIR/lib/packages.sh" || return 1
         maintenance_git_prepare "$TX_DIR" "$REPO_ROOT" || return $?
+        resolve_package_manifests "$TX_DIR/candidate" "$PROFILE" \
+            DOTFILES_REPO_PACKAGES DOTFILES_AUR_PACKAGES || return $?
+        if [[ $COMMAND == apply ]] && ((${#DOTFILES_AUR_PACKAGES[@]})); then
+            report_aur_blockers >&2
+            return 1
+        fi
     else
         command -v pacman >/dev/null 2>&1 || {
             warn 'System maintenance supports Arch/CachyOS hosts with pacman.'
@@ -249,52 +268,6 @@ prepare_update() {
     fi
     write_snapshot_probe || return $?
     maintenance_preflight "$OPERATION" "$PROFILE" "$TX_DIR" "$REPO_ROOT"
-}
-
-package_counts() {
-    local candidate_root=$1 manifest line spec package selected
-    local -a manifests=() specs=() alternatives=()
-    local -A seen=()
-
-    PACKAGE_REPOSITORY_COUNT=0
-    PACKAGE_AUR_COUNT=0
-    PACKAGE_COUNTS_AVAILABLE=false
-    manifests+=("$candidate_root/packages/arch/core.txt")
-    if [[ $PROFILE == desktop || $PROFILE == full ]]; then
-        manifests+=("$candidate_root/packages/arch/desktop.txt")
-    fi
-    [[ $PROFILE != full ]] || manifests+=("$candidate_root/packages/arch/full.txt")
-    for manifest in "${manifests[@]}"; do
-        [[ -r $manifest ]] || return 0
-        while IFS= read -r line || [[ -n $line ]]; do
-            line=${line%%#*}
-            line=${line//[[:space:]]/}
-            [[ -n $line && -z ${seen[$line]+x} ]] || continue
-            seen["$line"]=1
-            specs+=("$line")
-        done < "$manifest"
-    done
-    command -v pacman >/dev/null 2>&1 || return 0
-    for spec in "${specs[@]}"; do
-        IFS='|' read -r -a alternatives <<< "$spec"
-        selected=''
-        for package in "${alternatives[@]}"; do
-            if pacman -T -- "$package" >/dev/null 2>&1; then
-                selected=$package
-                break
-            fi
-        done
-        [[ -z $selected ]] || continue
-        for package in "${alternatives[@]}"; do
-            if pacman -Si -- "$package" >/dev/null 2>&1; then
-                selected=$package
-                PACKAGE_REPOSITORY_COUNT=$((PACKAGE_REPOSITORY_COUNT + 1))
-                break
-            fi
-        done
-        [[ -n $selected ]] || PACKAGE_AUR_COUNT=$((PACKAGE_AUR_COUNT + 1))
-    done
-    PACKAGE_COUNTS_AVAILABLE=true
 }
 
 flatpak_repair_count() {
@@ -802,7 +775,6 @@ print_plan() {
         print_system_plan "$probe" "$manual" "$stages"
         return
     fi
-    package_counts "$TX_DIR/candidate"
     flatpak_repair_count
     [[ $CANDIDATE_CHANGED -eq 0 ]] || changed=yes
 
@@ -813,11 +785,11 @@ print_plan() {
     printf 'Candidate commit: %s\n' "$CANDIDATE_COMMIT"
     printf 'Candidate changed: %s\n' "$changed"
     printf 'Mutable stages: %s\n' "$stages"
-    if [[ $PACKAGE_COUNTS_AVAILABLE == true ]]; then
-        printf 'Package actions: repository=%s,aur=%s\n' \
-            "$PACKAGE_REPOSITORY_COUNT" "$PACKAGE_AUR_COUNT"
-    else
-        printf 'Package actions: unavailable\n'
+    printf 'Package actions: repository=%s,aur=%s\n' \
+        "${#DOTFILES_REPO_PACKAGES[@]}" "${#DOTFILES_AUR_PACKAGES[@]}"
+    if ((${#DOTFILES_AUR_PACKAGES[@]})); then
+        report_aur_blockers
+        manual=aur-packages-missing
     fi
     if [[ $PROFILE == desktop || $PROFILE == full ]]; then
         if [[ $FLATPAK_COUNT_AVAILABLE == true ]]; then
@@ -891,15 +863,12 @@ snapshot_stage() {
 }
 
 packages_stage() {
-    local -a args=(--profile "$PROFILE")
-
     if [[ $OPERATION == system ]]; then
         system_packages_stage
         return
     fi
-    [[ $ASSUME_YES -eq 0 ]] || args+=(--yes)
-    run_helper_logged packages.log "$REPO_ROOT/scripts/install-packages.sh" \
-        "${args[@]}"
+    maintenance_log_run "$TX_DIR" packages.log install_repository_packages \
+        "${DOTFILES_REPO_PACKAGES[@]}"
 }
 
 system_packages_stage() {

@@ -136,10 +136,10 @@ printf '%s\n' \
     '#!/usr/bin/env bash' \
     'case ${1:-} in' \
     '  -T)' \
-    '    case ${3:-} in git|oh-my-zsh-git|oh-my-posh-bin|walker|walker-bin) exit 127 ;; *) exit 0 ;; esac' \
+    '    case ${3:-} in git|oh-my-zsh-git|oh-my-posh-bin|walker|walker-bin) echo "$3"; exit 127 ;; *) exit 0 ;; esac' \
     '    ;;' \
     '  -Si)' \
-    '    case ${3:-} in oh-my-zsh-git|oh-my-posh-bin|walker-bin) exit 1 ;; *) exit 0 ;; esac' \
+    '    case ${3:-} in oh-my-zsh-git|oh-my-posh-bin|walker-bin) echo "error: package '\''$3'\'' was not found" >&2; exit 1 ;; *) exit 0 ;; esac' \
     '    ;;' \
     '  -S) printf "pacman %s\n" "$*" >> "$PACKAGE_TEST_LOG" ;;' \
     '  *) exit 2 ;;' \
@@ -222,7 +222,8 @@ rm -- "$FAKE_BIN/paru" "$FAKE_BIN/yay"
 # Exercise manifest validation in a disposable repository, with all package
 # and authorization commands mocked. Invalid input must fail before any call.
 fixture="$TEST_ROOT/fixture"
-mkdir -p -- "$fixture/scripts" "$fixture/packages/arch"
+mkdir -p -- "$fixture/scripts/lib" "$fixture/packages/arch"
+cp -- "$REPO_ROOT/scripts/lib/packages.sh" "$fixture/scripts/lib/"
 cp -- "$REPO_ROOT/scripts/install-packages.sh" "$REPO_ROOT/scripts/lib.sh" "$fixture/scripts/"
 if [[ $EUID -eq 0 ]]; then
     chown -R nobody "$fixture"
