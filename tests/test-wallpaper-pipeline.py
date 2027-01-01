@@ -650,6 +650,161 @@ raise SystemExit(1)
                 self.successful("--refresh")
                 self.assertEqual(len(self.applications()), count)
 
+    def login_fixture(self):
+        config = REPO / "dotfiles/.config"
+        self.login = [config / "myhypr/scripts/start-session-services.sh", "--login"]
+        self.env.update(XDG_RUNTIME_DIR=str(self.root), WAYLAND_DISPLAY="wayland-test",
+                        HYPRLAND_INSTANCE_SIGNATURE="test")
+        for name in ("waybar", "nwg-dock-hyprland"):
+            panel = self.config / name
+            (panel / "launch.sh").unlink()
+            (panel / "launch.sh").symlink_to(config / name / "launch.sh")
+            shutil.copytree(config / name / "themes", panel / "themes")
+            (panel / "colors.css").write_text("previous")
+            self.tool(name, """
+import json, os, pathlib, sys
+name = pathlib.Path(sys.argv[0]).name
+colors = pathlib.Path.home() / ".config" / name / "colors.css"
+with open(os.environ["TEST_LOG"], "a") as log:
+    print(json.dumps([name, colors.read_text(), *sys.argv[1:]]), file=log)
+""")
+        (self.config / "waybar/generate-config.py").symlink_to(config / "waybar/generate-config.py")
+        (self.settings / "dock-autohide").touch()
+        (self.settings / "dock-theme").write_text("transparent")
+        self.tool("pgrep", "raise SystemExit(1)")
+        self.tool("pkill", "")
+        self.tool("matugen", """
+import os, pathlib, sys
+if os.environ.get("FAIL_MATUGEN"):
+    sys.exit(8)
+for panel in ("waybar", "nwg-dock-hyprland"):
+    (pathlib.Path.home() / ".config" / panel / "colors.css").write_text("generated")
+""")
+        self.tool("dbus-update-activation-environment", """
+import os, pathlib
+(pathlib.Path(os.environ["TEST_ROOT"]) / "imported").touch()
+""")
+        self.tool("systemctl", """
+import json, os, pathlib, subprocess, sys, time
+root = pathlib.Path(os.environ["TEST_ROOT"])
+config = pathlib.Path.home() / ".config"
+action, unit = sys.argv[2], sys.argv[-1]
+with open(os.environ["TEST_LOG"], "a") as log:
+    print(json.dumps([action, unit]), file=log)
+if action == "import-environment":
+    if os.environ.get("BLOCK_IMPORT"):
+        for _ in range(1000):
+            if (root / "release").exists():
+                break
+            time.sleep(0.01)
+        else:
+            sys.exit(9)
+    sys.exit(int("NO_MANAGER" in os.environ))
+if action == "cat":
+    sys.exit(int("NO_UNIT" in os.environ))
+if action == "is-active":
+    sys.exit(int(not (root / "managed").exists()))
+assert (root / "imported").exists()
+assert (action, unit) in (("start", "myhypr-session.target"), ("restart", "myhypr-waybar.service"))
+if "NO_UNIT" not in os.environ and not (config / "myhypr/settings/waybar-disabled").exists():
+    subprocess.run([config / "waybar/launch.sh", "--service"], check=True)
+    (root / "managed").touch()
+sys.exit(int("FAIL_TARGET" in os.environ))
+""")
+
+    def test_login_orders_panels_after_colors_and_coalesces_concurrent_requests(self):
+        self.login_fixture()
+        for block, fallback in (("BLOCK_BACKEND", False), ("BLOCK_IMPORT", False), ("BLOCK_IMPORT", True)):
+            with self.subTest(block=block, fallback=fallback):
+                self.log.unlink(missing_ok=True)
+                for panel in ("waybar", "nwg-dock-hyprland"):
+                    (self.config / panel / "colors.css").write_text("previous")
+                for flag in ("imported", "release", "blocked"):
+                    (self.root / flag).unlink(missing_ok=True)
+                env = {**self.env, block: "1"}
+                if fallback:
+                    env["NO_UNIT"] = "1"
+                with subprocess.Popen(self.login, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as first:
+                    try:
+                        for _ in range(500):
+                            if block == "BLOCK_BACKEND":
+                                if (self.root / "blocked").exists() and (self.root / "imported").exists():
+                                    break
+                            elif self.calls("nwg-dock-hyprland"):
+                                break
+                            time.sleep(0.01)
+                        else:
+                            self.fail("login did not reach the expected barrier")
+                        subprocess.run(self.login, env=env, capture_output=True, check=True, timeout=3)
+                        self.assertFalse(self.calls("start"))
+                    finally:
+                        (self.root / "release").touch()
+                    _, errors = first.communicate(timeout=10)
+                    self.assertEqual(first.returncode, 0, errors)
+                self.assertEqual(len(self.applications()), 1)
+                self.assertEqual(self.calls("start"), [["start", "myhypr-session.target"]])
+                self.assertFalse(self.calls("restart"))
+                self.assertEqual([c[1] for c in self.calls("waybar")], ["generated"])
+                dock, = self.calls("nwg-dock-hyprland")
+                self.assertEqual(dock[1:3], ["generated", "-d"])
+                self.assertIn("themes/transparent/style.css", dock)
+
+        self.successful("--refresh")
+        self.assertEqual(len(self.applications()), 1)
+        self.assertEqual(len(self.calls("restart")), 1)
+        self.assertEqual(len(self.calls("waybar")), 2)
+        self.assertEqual(len(self.calls("nwg-dock-hyprland")), 2)
+        self.successful(script="wallpaper-restore.sh")
+        self.assertEqual(len(self.calls("restart")), 2)
+        self.assertEqual(len(self.calls("nwg-dock-hyprland")), 3)
+
+    def test_login_flag_only_applies_to_restore(self):
+        for action in (["--refresh"], [self.image], ["--restore", "--effect", "off"]):
+            self.assertEqual(self.command("--login", *action).returncode, 2)
+        self.assertFalse(self.calls())
+
+    def test_login_handles_missing_services_and_restore_failures(self):
+        self.login_fixture()
+        for failure in ("NO_MANAGER", "NO_UNIT", "FAIL_TARGET", "FAIL_MATUGEN", "FAIL_BACKEND", "MISSING"):
+            with self.subTest(failure=failure):
+                self.log.unlink(missing_ok=True)
+                (self.root / "managed").unlink(missing_ok=True)
+                for panel in ("waybar", "nwg-dock-hyprland"):
+                    (self.config / panel / "colors.css").write_text("previous")
+                if failure == "MISSING":
+                    self.cache.unlink(missing_ok=True)
+                    self.default.unlink()
+                result = subprocess.run(self.login, env={**self.env, failure: "1"}, capture_output=True, timeout=10)
+                self.assertEqual(result.returncode == 0, failure == "NO_UNIT")
+                color = "generated" if failure in ("NO_MANAGER", "NO_UNIT", "FAIL_TARGET") else "previous"
+                for panel in ("waybar", "nwg-dock-hyprland"):
+                    self.assertEqual([c[1] for c in self.calls(panel)], [color])
+                self.assertFalse(self.calls("restart"))
+                self.assertEqual((self.root / "managed").exists(), failure not in ("NO_MANAGER", "NO_UNIT"))
+
+    def test_login_respects_disabled_panels_and_custom_theme(self):
+        self.login_fixture()
+        theme = self.config / "waybar/themes/myhypr-minimal"
+        (self.settings / "waybar-theme.sh").write_text("/myhypr-minimal;/myhypr-minimal")
+        (self.settings / "waybar_network.sh").write_text("False")
+        (theme / "config-custom").write_text('{"position":"bottom","modules-right":["network"]}')
+        (theme / "style-custom.css").write_text("window { color: white; }")
+        for disabled in ("waybar", "dock"):
+            marker = self.settings / (disabled + "-disabled")
+            marker.touch()
+            for manager in ({}, {"NO_MANAGER": "1"}):
+                self.log.unlink(missing_ok=True)
+                (self.root / "managed").unlink(missing_ok=True)
+                subprocess.run(self.login, env={**self.env, **manager}, capture_output=True, timeout=10)
+                self.assertEqual(len(self.calls("waybar")), int(disabled != "waybar"))
+                self.assertEqual(len(self.calls("nwg-dock-hyprland")), int(disabled != "dock"))
+                if disabled == "dock":
+                    self.assertIn(str(theme / "style-custom.css"), self.calls("waybar")[0])
+                    config = json.loads((self.root / "waybar-config.json").read_text())
+                    self.assertEqual(config["position"], "bottom")
+                    self.assertNotIn("network", config["modules-right"])
+            marker.unlink()
+
     def test_all_wallpaper_actions_choose_the_legacy_dominant_source_color(self):
         self.successful(script="waypaper.sh")
         self.successful("--effect", "off")

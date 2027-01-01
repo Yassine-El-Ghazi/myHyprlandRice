@@ -88,6 +88,12 @@ The repository deliberately supports a single global wallpaper across outputs,
 rather than separate per-monitor choices; one selection therefore causes one
 backend application, state publication, and set of global refreshes.
 
+At login, the session helper imports the display environment while restoring
+the wallpaper. The restore skips panel refreshes. The helper launches the dock
+after restore and requests the session target for Waybar after both steps.
+A failed restore still allows panel startup using the available colors.
+Manual restore, wallpaper changes and `--refresh` still refresh both panels.
+
 Startup restore reads only repository state. With no state, it applies
 `~/.config/myhypr/wallpapers/default.jpg`, using the seeded effect. Missing files,
 invalid state, effect failure, or backend failure produce an error without
